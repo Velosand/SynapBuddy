@@ -94,6 +94,7 @@ struct Session {
     settings: Settings,
     custom: String,
     blocks: Vec<Block>,
+    inline: Option<(usize, Entity<Editor>)>,
     embeds: HashMap<String, Entity<BlockView>>,
     failed_assets: HashMap<String, String>,
     save_error: Option<String>,
@@ -123,6 +124,22 @@ impl Session {
             this.apply_design(window, cx);
         })
         .detach();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let session = cx.weak_entity();
+            window.on_window_should_close(cx, move |window, cx| {
+                session
+                    .update(cx, |this, cx| {
+                        if this.finish(window, cx) {
+                            return true;
+                        }
+                        this.compact_list = false;
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true)
+            });
+        }
         let mut this = Self {
             storage,
             book,
@@ -139,6 +156,7 @@ impl Session {
             settings: Settings::default(),
             custom: EXAMPLE.into(),
             blocks: vec![],
+            inline: None,
             embeds: HashMap::new(),
             failed_assets: HashMap::new(),
             save_error: None,
@@ -186,6 +204,9 @@ impl Session {
     // Finalize transient form input before replacing a component. GPUI delivers
     // events after this update, so flush changes synchronously before dropping views.
     fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.save_error.is_some() || !self.failed_assets.is_empty() {
+            return false;
+        }
         for (path, view) in self.embeds.clone() {
             let before = view.read(cx).data();
             if !view.update(cx, |v, cx| v.finish_edit(window, cx)) {
@@ -241,6 +262,7 @@ impl Session {
     }
 
     fn display(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inline = None;
         self.embeds.clear();
         self.blocks.clear();
         match self.view {
@@ -292,6 +314,9 @@ impl Session {
                 self.compact_list = false;
                 cx.notify();
             }
+            "escape" if self.inline.is_some() => self.change_view(View::Read, window, cx),
+            #[cfg(not(target_family = "wasm"))]
+            "f11" => window.toggle_fullscreen(),
             "n" if mods.secondary(cx) => self.switch(None, window, cx),
             "," if mods.secondary(cx) => self.open_panel(Panel::Settings, window, cx),
             "f" if mods.secondary(cx) => {

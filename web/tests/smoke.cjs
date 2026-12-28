@@ -158,6 +158,14 @@ async function exercise(page) {
   await click(ui.latest);
   await checkFile("new note restored", s => s.manifest.active === first && s.note === typed.note);
   await shot("read");
+  await click([449, 161]);
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("# Revised", {delay: 20});
+  await checkFile("in-place heading safely replaced", s =>
+    s.note.endsWith("# Revised\n**Unicode** Łódź"));
+  await page.keyboard.press("Escape");
+  await frames();
+  await shot("edited-heading");
 
   async function insert(kind) {
     await create();

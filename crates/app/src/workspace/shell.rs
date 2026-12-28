@@ -213,7 +213,18 @@ impl Session {
             .child(div().flex_1())
             .child(format!("r{}", note.revision()))
             .child("·")
-            .child(words(cx, note.text().split_whitespace().count()))
+            .child(words(
+                cx,
+                if self.view == View::Read && self.inline.is_none() {
+                    self.blocks
+                        .iter()
+                        .filter(|block| !matches!(block.kind, BlockKind::Embed(_)))
+                        .map(|block| block.text.split_whitespace().count())
+                        .sum()
+                } else {
+                    note.text().split_whitespace().count()
+                },
+            ))
     }
 }
 
@@ -252,32 +263,49 @@ impl Render for Session {
         if !narrow || !show_list {
             let mut main = column().flex_1().min_w_0().h_full();
             if let Some(error) = &self.save_error {
-                main =
-                    main.child(
-                        row()
-                            .p_2()
-                            .gap_2()
-                            .bg(rgb(t.surface))
-                            .text_color(rgb(t.danger))
-                            .child(div().flex_1().child(format!(
-                                "{} · {error} {}",
-                                tr(cx, "save-error"),
-                                tr(cx, "sync-help")
-                            )))
-                            .child(
-                                button("retry", tr(cx, "retry"), &t)
-                                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                            )
-                            .child(button("recover", tr(cx, "copy"), &t).on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    let data =
-                                        this.failed_assets.values().next().cloned().unwrap_or_else(
-                                            || this.book.current().text().to_string(),
-                                        );
-                                    cx.write_to_clipboard(ClipboardItem::new_string(data));
-                                },
-                            ))),
-                    );
+                main = main.child(
+                    column()
+                        .flex_shrink_0()
+                        .p_2()
+                        .gap_2()
+                        .bg(rgb(t.surface))
+                        .text_color(rgb(t.danger))
+                        .child(
+                            div()
+                                .w_full()
+                                .child(format!("{} · {error}", tr(cx, "save-error"))),
+                        )
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(tr(cx, "sync-help"))
+                                .child(
+                                    button("retry", tr(cx, "retry"), &t)
+                                        .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                                )
+                                .child(button("recover", tr(cx, "copy"), &t).on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        let data = this
+                                            .failed_assets
+                                            .values()
+                                            .next()
+                                            .cloned()
+                                            .unwrap_or_else(|| {
+                                                this.book.current().text().to_string()
+                                            });
+                                        cx.write_to_clipboard(ClipboardItem::new_string(data));
+                                    },
+                                )))
+                                .when(!cfg!(target_family = "wasm"), |s| {
+                                    s.child(
+                                        button("discard-close", tr(cx, "discard-close"), &t)
+                                            .text_color(rgb(t.danger))
+                                            .on_click(|_, window, _| window.remove_window()),
+                                    )
+                                }),
+                        ),
+                );
             }
             if let Some(message) = &self.message {
                 main = main.child(

@@ -174,7 +174,7 @@ impl Storage {
     fn verify(&self, path: &str, expected: Option<&str>) -> Result<()> {
         ensure!(
             self.backend.read(path)?.as_deref() == expected,
-            "{path} changed elsewhere. Copy unsaved edits before reloading."
+            "{path} changed elsewhere."
         );
         Ok(())
     }

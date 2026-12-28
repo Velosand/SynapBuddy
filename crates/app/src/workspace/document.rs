@@ -2,6 +2,56 @@ use super::*;
 use std::collections::HashSet;
 
 impl Session {
+    // Keep the rest of the page mounted during a block edit. Offsets in later
+    // blocks move by the actual UTF-8 byte delta. Reparse when editing finishes.
+    fn edit_block(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish(window, cx) {
+            return;
+        }
+        let range = self.blocks[index].range.clone();
+        if self.inline.is_some() {
+            self.display(window, cx);
+        }
+        let Some(index) = self.blocks.iter().position(|b| b.range == range) else {
+            return;
+        };
+        let raw = &self.book.current().text()[range];
+        let field = cx.new(|cx| Editor::new(raw, window, cx));
+        field.update(cx, |e, cx| {
+            e.set_live(true, cx);
+            e.select_range(raw.len()..raw.len(), window, cx);
+        });
+        cx.subscribe_in(
+            &field,
+            window,
+            move |this, field, _: &Changed, window, cx| {
+                if !this
+                    .inline
+                    .as_ref()
+                    .is_some_and(|(_, active)| active == field)
+                {
+                    return;
+                }
+                let text = field.read(cx).text().to_owned();
+                let range = this.blocks[index].range.clone();
+                let old_end = range.end;
+                let new_end = range.start + text.len();
+                this.editor.update(cx, |editor, cx| {
+                    editor.replace_range(range, &text, window, cx)
+                });
+                this.blocks[index].range.end = new_end;
+                for block in &mut this.blocks[index + 1..] {
+                    block.range =
+                        block.range.start - old_end + new_end..block.range.end - old_end + new_end;
+                }
+            },
+        )
+        .detach();
+        self.inline = Some((index, field));
+        self.page.scroll_to_item(index);
+        cx.notify();
+    }
+
     fn insert_block(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.finish(window, cx) {
             return;
@@ -59,7 +109,7 @@ impl Session {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(t.border));
-        if self.view != View::Read {
+        if self.view != View::Read || self.inline.is_some() {
             for (key, cmd) in [
                 ("undo", Format::Undo),
                 ("redo", Format::Redo),
@@ -76,7 +126,10 @@ impl Session {
                         .px_2()
                         .child(icon(key, t.ink))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.editor
+                            this.inline
+                                .as_ref()
+                                .map(|(_, editor)| editor)
+                                .unwrap_or(&this.editor)
                                 .update(cx, |editor, cx| editor.format(cmd, window, cx));
                         })),
                 );
@@ -109,6 +162,35 @@ impl Session {
             .pt_2()
             .gap(px(t.gap * 1.6));
         for (index, block) in self.blocks.iter().enumerate() {
+            if let Some((active, editor)) = &self.inline
+                && *active == index
+            {
+                let lines = editor.read(cx).text().lines().count().clamp(2, 7);
+                page = page.child(
+                    column()
+                        .flex_shrink_0()
+                        .gap_1()
+                        .p(px(t.gap))
+                        .rounded(px(t.radius))
+                        .border_1()
+                        .border_color(rgb(t.accent))
+                        .child(
+                            div()
+                                .h(px((lines + 1) as f32 * t.line_height))
+                                .child(editor.clone()),
+                        )
+                        .child(
+                            row().justify_end().child(
+                                button("finish-block", tr(cx, "done"), t)
+                                    .text_color(rgb(t.accent))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.change_view(View::Read, window, cx);
+                                    })),
+                            ),
+                        ),
+                );
+                continue;
+            }
             if let BlockKind::Embed(reference) = &block.kind {
                 let path = &reference.source;
                 if !seen.insert(path) {
@@ -169,17 +251,11 @@ impl Session {
                 BlockKind::Divider => element = element.h(px(1.)).bg(rgb(t.border)),
                 _ => {}
             }
-            let offset = block.range.end;
             let text = StyledText::new(block.text.clone())
                 .with_highlights(editor::highlights(&block.spans, t));
             page = page.child(element.child(text).on_click(cx.listener(
                 move |this, _, window, cx| {
-                    this.change_view(View::Live, window, cx);
-                    if this.view == View::Live {
-                        this.editor.update(cx, |editor, cx| {
-                            editor.select_range(offset..offset, window, cx)
-                        });
-                    }
+                    this.edit_block(index, window, cx);
                 },
             )));
         }

@@ -16,6 +16,7 @@ browser = W tej przeglądarce
 save-error = Niezapisane zmiany
 save = Zapisz
 retry = Ponów
+discard-close = Odrzuć i zamknij
 copy = Kopiuj
 copied = Skopiowano
 done = Gotowe

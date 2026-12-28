@@ -16,6 +16,7 @@ browser = In this browser
 save-error = Unsaved changes
 save = Save
 retry = Retry
+discard-close = Discard and close
 copy = Copy
 copied = Copied
 done = Done
