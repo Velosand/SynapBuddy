@@ -285,7 +285,8 @@ mod tests {
         book.set_text(book.current().text().replace("Title", "Changed"));
         assert_eq!(
             book.current().markdown(),
-            raw.replace("12\r\n", "13\r\n").replace("Title", "Changed")
+            raw.replace("revision:  12", "revision:  13")
+                .replace("Title", "Changed")
         );
     }
 

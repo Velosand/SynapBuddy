@@ -159,8 +159,10 @@ fn fenced(info: &str, raw: &str) -> BlockKind {
         .chars()
         .take_while(|c| *c == marker)
         .count();
-    let closer = closer.trim();
-    if closer.len() < count || !closer.chars().all(|c| c == marker) {
+    let fence = closer.trim_start_matches(' ');
+    let indent = closer.len() - fence.len();
+    let fence = fence.trim_end_matches([' ', '\t']);
+    if indent > 3 || fence.len() < count || !fence.chars().all(|c| c == marker) {
         return unknown();
     }
     let Ok(reference) = serde_json::from_str::<Reference>(json) else {
@@ -427,6 +429,7 @@ mod tests {
             source.replace("data/a", "data/../a"),
             source.replace("data/a", "drawings/a"),
             source.trim_end_matches('~').to_owned(),
+            source.replace("\n~~~", "\n    ~~~"),
             source.replace("\"view\"", "\"version\":8,\"view\""),
             source.replace("~~~synap", "~~~~synap"),
         ] {
