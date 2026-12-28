@@ -23,7 +23,7 @@
     },
     "assets": {
       "type": "object",
-      "description": "Only referenced rich assets. The application validates stems, references and payload types.",
+      "description": "Explicitly referenced rich assets and optional drawings/page-<note-uuid>.drawing.json files owned by included documents. The application validates paths, ownership, references and payload types.",
       "propertyNames": {
         "pattern": "^(data/[^/]+\\.table|drawings/[^/]+\\.drawing|canvases/[^/]+\\.canvas)\\.json$"
       },

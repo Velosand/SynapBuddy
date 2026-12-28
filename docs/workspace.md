@@ -7,6 +7,7 @@ A workspace is an ordered set of Markdown documents plus referenced structured c
 .synap/settings.json
 .synap/themes/custom.theme.json
 Notes/49b132b0-e395-4ad0-9bb4-3551509ddeae.md
+drawings/page-49b132b0-e395-4ad0-9bb4-3551509ddeae.drawing.json
 data/roadmap.table.json
 drawings/architecture.drawing.json
 canvases/ideas.canvas.json
@@ -51,6 +52,14 @@ SynapBuddy manages a small front matter envelope outside the editable Markdown b
 
 Additional header lines, indentation and comments are opaque. The app preserves them when editing the body. The first nonblank line supplies a display title, stripping an initial heading marker. A blank note uses a localized placeholder. A listed file with no front matter inherits its ID from the manifest and gains the managed header on its next edit. Invalid, duplicated or mismatched identity fields stop loading. Correct the file before reopening.
 
+## Page drawings
+
+A note may own one page drawing at `drawings/page-<note-uuid>.drawing.json`. Its name follows the lowercase document UUID. The file contains a [versioned drawing](../schemas/drawing-v1.json) with its own asset UUID. A note without this file has an empty drawing layer. Editing that layer does not change the Markdown body or its revision.
+
+The page path is implicit. Do not insert it as a Markdown fence. SynapBuddy reserves these names, including case aliases, to prevent a second editor from writing through an inline reference. Continue using ordinary names such as `drawings/architecture.drawing.json` for independent inline drawings. If an older inline drawing uses a reserved name, back up the workspace, close the app, and move that file to an ordinary name while updating its references.
+
+Duplicating a note creates an independent page drawing with a fresh asset UUID. Moving the note to Trash leaves the file in place, and restoring the original note restores its association. Copy Markdown copies only the body. Use the workspace bundle or back up both files to keep the drawing.
+
 ## External tools
 
 1. Read the manifest and the exact source of the target document. Preserve unrecognized metadata, block fences and unrelated content.
@@ -62,7 +71,7 @@ Use workspace-relative references with forward slashes. The accepted asset stems
 
 ## Transfer between stores
 
-The [JSON bundle](../schemas/workspace-bundle-v1.json) contains `version` 1, `active`, an ordered `documents` array of complete Markdown strings and an `assets` object mapping each referenced rich path to its original JSON string. Export includes **all active documents**. It excludes trash, local preferences, themes, unattached files, the source workspace ID and arbitrary external media. Restore existing trashed IDs before importing documents with those IDs. Treat copied bundles as private, including on shared clipboards.
+The [JSON bundle](../schemas/workspace-bundle-v1.json) contains `version` 1, `active`, an ordered `documents` array of complete Markdown strings and an `assets` object mapping each referenced rich path and each included document's optional page drawing path to its original JSON string. Export includes **all active documents**. It excludes trash, local preferences, themes, unattached files, the source workspace ID and arbitrary external media. Restore existing trashed IDs before importing documents with those IDs. Treat copied bundles as private, including on shared clipboards.
 
 Import adds documents to the destination workspace and selects the imported active document. Identical IDs with identical contents are reused. Conflicting documents or assets, invalid supported rich content, missing references, duplicate IDs and extra asset entries reject the bundle before writing. Unknown fences stay as Markdown. Files used by unrecognized plugins do not travel automatically. Transfer is a one-time copy. Changes after transfer do not synchronize.
 

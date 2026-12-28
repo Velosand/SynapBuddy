@@ -55,6 +55,29 @@ fn path_for(id: Uuid) -> String {
     format!("Notes/{id}.md")
 }
 
+/// One optional drawing per note. The owner is implicit in its filename.
+pub fn page_path(id: Uuid) -> String {
+    format!("drawings/page-{id}.drawing.json")
+}
+
+/// Don't give a second editable instance access to another note's drawing,
+/// even through an uppercase alias on a case-insensitive filesystem.
+pub fn is_page_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower
+        .strip_prefix("drawings/page-")
+        .and_then(|name| name.strip_suffix(".drawing.json"))
+        .is_some_and(|id| id.len() == 36 && Uuid::try_parse(id).is_ok())
+}
+
+fn validate_embed_path(path: &str) -> Result<()> {
+    ensure!(
+        valid_asset(path) && !is_page_path(path),
+        "Unsupported embed path {path}"
+    );
+    Ok(())
+}
+
 // Validate before consulting either backend. A portable workspace must be safe to
 // restore on Windows even when it came from a browser or another operating system.
 fn valid_asset(path: &str) -> bool {
@@ -77,10 +100,18 @@ fn valid_asset(path: &str) -> bool {
 fn validate_references(notes: &[Note], assets: &BTreeMap<String, String>) -> Result<()> {
     let mut referenced = HashSet::new();
     for note in notes {
+        let page = page_path(note.id());
+        if let Some(data) = assets.get(&page) {
+            ensure!(
+                Asset::decode("drawing", data).is_some(),
+                "Invalid page drawing {page}"
+            );
+            referenced.insert(page);
+        }
         for block in parse(note.text()) {
             if let BlockKind::Embed(embed) = block.kind {
                 let path = &embed.source;
-                ensure!(valid_asset(path), "Unsupported asset path {path}");
+                validate_embed_path(path)?;
                 let data = assets
                     .get(path)
                     .with_context(|| format!("Missing asset {path}"))?;
@@ -309,13 +340,20 @@ impl Storage {
         next.add(original.duplicate(title))?;
         let mut text = next.current().text().to_string();
         let mut copies: HashMap<String, (String, String)> = HashMap::new();
+        let page = page_path(id);
+        if let Some(raw) = self.backend.read(&page)? {
+            let mut drawing = Asset::decode("drawing", &raw)
+                .with_context(|| format!("Invalid page drawing {page}"))?;
+            drawing.id = Uuid::new_v4();
+            copies.insert(page, (page_path(next.current().id()), drawing.encode()));
+        }
         for block in parse(&text).into_iter().rev() {
             let BlockKind::Embed(reference) = block.kind else {
                 continue;
             };
             let path = &reference.source;
+            validate_embed_path(path)?;
             if !copies.contains_key(path) {
-                ensure!(valid_asset(path), "Invalid asset {path}");
                 let raw = self.required(path)?;
                 let mut asset = Asset::decode(&reference.kind, &raw)
                     .with_context(|| format!("Invalid asset {path}"))?;
@@ -354,13 +392,17 @@ impl Storage {
         Ok(())
     }
 
-    /// Portable, text-only transfer. Include referenced components, never settings.
+    /// Portable, text-only transfer. Include page drawings and referenced components.
     pub fn export(&self, book: &Notebook) -> Result<String> {
         let mut assets = BTreeMap::new();
         for note in book.notes() {
+            let page = page_path(note.id());
+            if let Some(raw) = self.backend.read(&page)? {
+                assets.insert(page, raw);
+            }
             for block in parse(note.text()) {
                 if let BlockKind::Embed(embed) = block.kind {
-                    ensure!(valid_asset(&embed.source), "Unsupported asset path");
+                    validate_embed_path(&embed.source)?;
                     let raw = self.required(&embed.source)?;
                     assets.insert(embed.source, raw);
                 }
@@ -402,6 +444,13 @@ impl Storage {
                 }
             } else {
                 // A previous interrupted import may have written this file before the manifest.
+                let page = page_path(id);
+                if !bundle.assets.contains_key(&page) {
+                    ensure!(
+                        self.backend.read(&page)?.is_none(),
+                        "Unrelated local page drawing {page}"
+                    );
+                }
                 if let Some(previous) = self.backend.read(&path_for(id))? {
                     ensure!(previous == raw, "Document {id} already exists");
                     recovered.insert(
@@ -597,6 +646,93 @@ mod tests {
     fn example_drawing() -> String {
         serde_json::json!({"version":1,"id":Uuid::new_v4(),"kind":"drawing","strokes":[]})
             .to_string()
+    }
+
+    #[test]
+    fn page_drawing_follows_its_owner_and_duplicates_independently() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, mut book) = open(&dir)?;
+        let owner = book.current().id();
+        let path = page_path(owner);
+        let data = example_drawing();
+        let original = book.current().markdown();
+        storage.write_asset(&path, &data)?;
+        assert_eq!(storage.reload()?.current().markdown(), original);
+        storage.duplicate_note(&mut book, owner, "Copy")?;
+        let copy = page_path(book.current().id());
+        let copy_data = storage.read_asset(&copy)?;
+        let a = Asset::decode("drawing", &data).unwrap();
+        let b = Asset::decode("drawing", &copy_data).unwrap();
+        assert_ne!(a.id, b.id);
+        assert_eq!(a.body, b.body);
+        storage.write_asset(&copy, &example_drawing())?;
+        assert_eq!(storage.read_asset(&path)?, data);
+        storage.trash_note(&mut book, owner)?;
+        let exported: Bundle = serde_json::from_str(&storage.export(&book)?)?;
+        assert!(!exported.assets.contains_key(&path));
+        assert!(exported.assets.contains_key(&copy));
+        let mut book = storage.reload()?;
+        storage.restore_note(&mut book, owner)?;
+        assert_eq!(book.current().markdown(), original);
+        assert_eq!(storage.read_asset(&path)?, data);
+        Ok(())
+    }
+
+    #[test]
+    fn transfers_only_owned_page_drawings_and_rejects_conflicts() -> Result<()> {
+        let src = tempfile::tempdir()?;
+        let dest = tempfile::tempdir()?;
+        let (mut storage, source) = open(&src)?;
+        let (mut destination, mut book) = open(&dest)?;
+        let path = page_path(source.current().id());
+        let data = example_drawing();
+        storage.write_asset(&path, &data)?;
+        let bundle = storage.export(&source)?;
+        let mut bad: Bundle = serde_json::from_str(&bundle)?;
+        bad.assets.insert(path.clone(), "invalid".into());
+        assert!(
+            destination
+                .import(&mut book, &serde_json::to_string(&bad)?)
+                .is_err()
+        );
+        bad.assets.clear();
+        bad.assets
+            .insert(page_path(book.current().id()), data.clone());
+        assert!(
+            destination
+                .import(&mut book, &serde_json::to_string(&bad)?)
+                .is_err()
+        );
+        assert!(!dest.path().join(&path).exists());
+        assert_eq!(book.notes().len(), 1);
+        destination.import(&mut book, &bundle)?;
+        destination.import(&mut book, &bundle)?;
+        assert_eq!(destination.read_asset(&path)?, data);
+        let changed = example_drawing();
+        destination.write_asset(&path, &changed)?;
+        assert!(destination.import(&mut book, &bundle).is_err());
+        assert_eq!(destination.read_asset(&path)?, changed);
+        Ok(())
+    }
+
+    #[test]
+    fn page_paths_are_reserved_even_through_case_aliases() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, mut book) = open(&dir)?;
+        let id = book.current().id();
+        let path = page_path(id);
+        assert!(is_page_path(&path));
+        assert!(is_page_path(&path.to_ascii_uppercase()));
+        assert!(!is_page_path("drawings/page-layout.drawing.json"));
+        storage.write_asset(&path, &example_drawing())?;
+        book.set_text(format!(
+            "~~~synap:drawing\n{{\"id\":\"a\",\"source\":\"{path}\"}}\n~~~"
+        ));
+        storage.save(&book)?;
+        assert!(storage.export(&book).is_err());
+        assert!(storage.duplicate_note(&mut book, id, "Copy").is_err());
+        assert_eq!(book.notes().len(), 1);
+        Ok(())
     }
 
     #[test]
