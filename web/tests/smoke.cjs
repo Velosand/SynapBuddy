@@ -285,6 +285,7 @@ async function exercise(page) {
     await page.mouse.dblclick(x,y);
     await frames();
     await page.keyboard.type(text,{delay:20});
+    await shot("inline-"+text);
     await page.keyboard.press("Enter");
     await frames();
   };
@@ -306,6 +307,10 @@ async function exercise(page) {
   const bound = await checkFile("labels and bound arrow",s=>objects(s)[0]?.text==="First" && objects(s)[2]?.text==="next");
   const [box,ellipse,arrow]=objects(bound);
   assert.deepEqual(arrow.bindings,[box.id,ellipse.id]);
+  await drag([550,350],[550,320]);
+  const pinned=await checkFile("endpoint slides on edge", s=>objects(s)[2].anchors?.[0]?.[1]<0.23);
+  const anchor=objects(pinned)[2].anchors[0];
+  assert.ok(Math.abs(anchor[0]-1)<0.01 && Math.abs(anchor[1]-0.2)<0.02);
   await page.reload();
   await page.locator("canvas").first().waitFor({state:"visible"});
   await systemTheme("light");
@@ -314,6 +319,11 @@ async function exercise(page) {
   await drag([475,350],[495,500]);
   await checkFile("attached after reload",s=>objects(s)[2].points[0][1]>0.034);
   await shot("connected");
+  assert.deepEqual(objects(await snapshot())[2].anchors[0],anchor);
+  await page.keyboard.down("Control");
+  await drag([570,470],[560,499]);
+  await page.keyboard.up("Control");
+  await checkFile("detach with modifier",s=>objects(s)[2].bindings[0]===null);
 
   const canvas = await insert("canvas");
   const oldCard = (await snapshot()).assets[canvas].cards[0];
