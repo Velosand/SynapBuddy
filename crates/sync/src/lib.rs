@@ -2,6 +2,7 @@
 //! local edits, including edits made by external tools, have their own history.
 
 mod assets;
+pub mod checkpoint;
 mod workspace;
 
 use anyhow::{Result, ensure};
