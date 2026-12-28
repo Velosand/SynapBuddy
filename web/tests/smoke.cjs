@@ -25,16 +25,16 @@ const ui = {
   create: [108, 88],
   latest: [97, 226],
   previous: [97, 267],
-  read: [1129, 29],
+  live: [1176, 29],
   source: [1231, 29],
-  table: [303, 82],
-  drawing: [396, 82],
-  canvas: [489, 82],
-  cell: [472, 301],
+  table: [1040, 82],
+  drawing: [1120, 82],
+  canvas: [1222, 82],
+  cell: [472, 342],
   penDown: [495, 420],
   penUp: [770, 337],
-  cardStart: [529, 326],
-  cardEnd: [651, 436],
+  cardStart: [529, 366],
+  cardEnd: [651, 476],
 };
 const trace = process.argv.includes("--trace");
 
@@ -157,19 +157,59 @@ async function exercise(page) {
   await checkFile("starter note reopened", s => s.manifest.active === start.manifest.active && s.note === start.note);
   await click(ui.latest);
   await checkFile("new note restored", s => s.manifest.active === first && s.note === typed.note);
-  await shot("read");
-  await click([449, 161]);
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type("# Revised", {delay: 20});
-  await checkFile("in-place heading safely replaced", s =>
-    s.note.endsWith("# Revised\n**Unicode** Łódź"));
-  await page.keyboard.press("Escape");
+  await shot("live");
+  // Live edits a single continuous document. Triple-click selects the visible
+  // heading without the heading delimiter.
+  await page.mouse.click(449, 161, {clickCount: 3});
   await frames();
+  await page.keyboard.type("Revised", {delay: 20});
+  await checkFile("heading safely replaced", s =>
+    s.note.endsWith("# Revised\n**Unicode** \u0141\u00f3d\u017a"));
   await shot("edited-heading");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type("two words", {delay: 15});
+  await page.keyboard.press("Control+b");
+  await page.keyboard.type(" normal", {delay: 15});
+  await checkFile("multi-word bold", s => s.note.endsWith("**two words** normal"));
+  await click(ui.source);
+  await page.keyboard.press("Control+z");
+  await checkFile("same undo history", s => s.note.endsWith("**two words** norma"));
+  await click(ui.live);
+  await page.keyboard.press("Control+Shift+z");
+  await checkFile("same redo history", s => s.note.endsWith("**two words** normal"));
+  await page.mouse.click(99,228,{button:"right"});
+  await frames();
+  await shot("menu");
+  await click([170,247]);
+  await page.keyboard.type("Review",{delay:20});
+  await page.keyboard.press("Enter");
+  await checkFile("rename",s=>s.note.includes("# Review\n"));
+  await click([215,228]);
+  await click([280,284]);
+  const copy = await checkFile("duplicate",s=>s.manifest.notes.length===3 && s.manifest.active!==first);
+  await page.mouse.click(99,268,{button:"right"});
+  await frames();
+  await click([172,440]);
+  await checkFile("trash",s=>s.manifest.trash?.includes(first) && s.manifest.active===copy.manifest.active);
+  await page.reload();
+  await systemTheme("light");
+  await click([60,818]);
+  await shot("trash");
+  await click([790,470]);
+  await checkFile("restore",s=>s.manifest.active===first && s.note.includes("# Review\n"));
+  await create();
+  await page.keyboard.type("- [ ] First", {delay: 15});
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Second", {delay: 15});
+  await frames();
+  await click([382,145]);
+  await checkFile("checkbox and list continuation",s=>s.note.endsWith("- [x] First\n- [ ] Second"));
+  await shot("checklist");
 
   async function insert(kind) {
     await create();
-    await click(ui.read);
     await click(ui[kind]);
     const state = await checkFile(`${kind} reference`, s => s.note.includes("synap:" + kind));
     const filename = Object.keys(state.assets).find(file => state.assets[file].kind === kind);
@@ -189,6 +229,18 @@ async function exercise(page) {
   const drawing = await insert("drawing");
   await drag(ui.penDown, ui.penUp);
   await checkFile("freehand stroke", s => s.assets[drawing].strokes[0]?.points.length >= 2);
+  await click([469,259]);
+  await drag([510,385],[681,500]);
+  await click([613,259]);
+  await drag([685,400],[840,480]);
+  await checkFile("shapes",s=>s.assets[drawing].strokes[1]?.shape==="rectangle" && s.assets[drawing].strokes[2]?.shape==="arrow");
+  await click([398,259]);
+  await drag([515,392],[545,422]);
+  await checkFile("moved shape",s=>s.assets[drawing].strokes[1].points[0][0]>0.20);
+  await page.keyboard.press("Delete");
+  await checkFile("removed shape",s=>s.assets[drawing].strokes.length===2);
+  await page.keyboard.press("Control+z");
+  await checkFile("undo drawing",s=>s.assets[drawing].strokes.length===3);
   await shot("drawing-saved");
 
   const canvas = await insert("canvas");

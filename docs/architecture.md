@@ -19,7 +19,7 @@ The shared core is independent of GPUI and storage APIs. The application uses on
 
 ## Editing and persistence
 
-The Markdown body is canonical. Live and Source edit one buffer. Read projects it into styled blocks. Clicking a paragraph opens a focused editor that replaces just that byte range in the main buffer. Later ranges move with the byte delta, then the projection is parsed again when the block closes. Ordinary markup and unknown extension source elsewhere survive local edits.
+Live and Source share one Markdown buffer, source offsets and undo stack. The [live projection](../crates/core/src/markdown/live.rs) maps each line to visible text runs, skipping recognized formatting delimiters. GPUI lays out each run and maps pointer positions and selections back to the original UTF-8 bytes. Edits replace source ranges without regenerating the document. Fenced interactive components occupy their own rows. The [live editor](../crates/app/src/editor/live.rs) mounts each distinct component once and keeps its view alive during text edits.
 
 An editor change updates the model and revision, then storage checks the prior file contents and saves the changed document. Rich components emit a separate JSON update. A drag is one gesture. A sidecar edit leaves its Markdown reference intact. The first instance of a repeated asset in a page is interactive and later references display its path. New assets are written before their references. Removing a reference keeps the asset for other documents.
 

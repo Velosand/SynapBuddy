@@ -22,9 +22,10 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Stop with Ctrl+C and run ag
 
 ## Using the notebook
 
-- **New note** starts in Live mode. Type a Markdown heading for a title or simply start writing. The first nonblank line names the note. Search matches the Markdown body.
-- **Read** renders the note and its components. Click a text block to edit it in place. Done or Escape returns to the rendered block. **Live** styles the Markdown as you type. **Source** edits the same original body without syntax styling. The workspace maintains the metadata header.
-- **Table**, **Drawing** and **Canvas** insert structured content. In Read they append to the document. In Live and Source they replace the current selection. Use Done or Enter to confirm a table or card edit, Escape to cancel. Drag to draw or move a card. See [block controls](docs/blocks.md).
+- **Live** opens by default. Write directly in the rendered page, select words to style them, or toggle bold before typing. Click a checklist box to change it. Enter continues a list, and Enter on an empty item leaves it.
+- **Source** shows the underlying Markdown with syntax highlighting. Switch views without losing the text undo stack. The workspace maintains the metadata header separately.
+- **Table**, **Drawing** and **Canvas** insert a component below the current line or replace a selection. Use Done or Enter to confirm a cell or card edit. Drawing tools include freehand, rectangles, ellipses, diamonds, lines, arrows and text. Select an object to move, resize, recolor or remove it. See [block controls](docs/blocks.md).
+- **Notes** supports right-click and the three-dot menu. Rename with F2, duplicate a note with independent component files, copy Markdown or move a note to Trash. Restore it from the sidebar, even after restarting.
 - **Settings** follows system light and dark appearance by default. Choose a fixed appearance, apply custom theme JSON, switch languages between English and Polish, reload external changes, or copy and import a workspace bundle.
 - Use Ctrl on Windows/Linux or Command on macOS with N for a new note, F for search, comma for settings, B and I for emphasis, Z for undo and Shift+Z for redo. F11 toggles desktop fullscreen. Browsers can reserve shortcuts. Buttons provide access to the editor commands.
 
@@ -34,7 +35,7 @@ Desktop uses the OS local application data directory. On Windows this is normall
 
 Browser notes live in this browser profile's local storage under `synapbuddy.v2/`. Keep the same scheme, hostname and port to reopen them. Use one editing tab. Clearing site data or ending a private browsing session may erase them. The browser build needs its static assets available at launch.
 
-Desktop and browser stores are independent. Use Settings → Export and copy the JSON into Settings → Import in the destination. The bundle contains all documents and referenced supported blocks. Keep a backup of important data. Local files and bundles are plain text. An old `notebook.json` or `synapbuddy.notebook` snapshot migrates on first launch and the original stays in place.
+Desktop and browser stores are independent. Use Settings → Export and copy the JSON into Settings → Import in the destination. The bundle contains active documents and referenced supported blocks. Trash stays local. Keep a backup of important data. Local files and bundles are plain text. An old `notebook.json` or `synapbuddy.notebook` snapshot migrates on first launch and the original stays in place.
 
 ## Scope of this build
 
