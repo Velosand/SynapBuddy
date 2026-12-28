@@ -172,7 +172,7 @@ impl BlockView {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> (Div, Div) {
-        let mut tools = row();
+        let mut tools = row().min_h(px(t.ui_size + 18.));
         for (i, color) in [t.accent, t.ink].into_iter().chain(INKS).enumerate() {
             tools = tools.child(
                 row()

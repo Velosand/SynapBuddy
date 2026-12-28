@@ -72,6 +72,16 @@ pub fn control(
 ) -> Stateful<Div> {
     let hover = t.hover;
     let active = t.selected;
+    base_control(id, label, t)
+        .hover(move |s| s.bg(rgb(hover)))
+        .active(move |s| s.bg(rgb(active)))
+}
+
+fn base_control(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    t: &Theme,
+) -> Stateful<Div> {
     row()
         .id(id)
         .role(gpui::Role::Button)
@@ -86,8 +96,6 @@ pub fn control(
         .text_size(px(t.ui_size))
         .rounded(px(t.radius))
         .text_color(rgb(t.ink))
-        .hover(move |s| s.bg(rgb(hover)))
-        .active(move |s| s.bg(rgb(active)))
 }
 
 pub fn primary(
@@ -96,7 +104,9 @@ pub fn primary(
     t: &Theme,
 ) -> Stateful<Div> {
     let accent = t.accent;
-    button(id, label, t)
+    let label = label.into();
+    base_control(id, label.clone(), t)
+        .child(label)
         .bg(rgb(accent))
         .text_color(rgb(t.on_accent))
         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -104,8 +114,8 @@ pub fn primary(
         .active(move |s| s.bg(rgb(accent)))
 }
 
-/// Icons use the parent's semantic foreground. Each path is drawn in a 24-unit view box.
-pub fn icon(key: &str) -> gpui::Svg {
+/// GPUI SVG elements require an explicit foreground color. Each path is drawn in a 24-unit view box.
+pub fn icon(key: &str, color: u32) -> gpui::Svg {
     let path = match key {
         "panel" => "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4ZM9 4V20",
         "note" => "M6 3H14L19 8V21H5V3H6ZM14 3V8H19M9 12H15M9 16H13",
@@ -134,6 +144,7 @@ pub fn icon(key: &str) -> gpui::Svg {
     );
     gpui::svg()
         .data(svg.as_bytes())
+        .text_color(rgb(color))
         .size(px(17.))
         .flex_shrink_0()
 }

@@ -1,353 +1,308 @@
+//! Single-window application shell. Source text stays authoritative in all three modes.
+mod document;
+mod preferences;
+mod shell;
+
 use crate::{
-    editor::{Changed, Editor},
+    blocks::{self, BlockChanged, BlockView},
+    design::{self, *},
+    editor::{self, Changed, Editor, Format},
     storage::Storage,
 };
-use gpui::{Context, Div, Entity, FontWeight, ScrollHandle, Window, div, prelude::*, px, rgb};
-use synapbuddy_core::Notebook;
+use gpui::{
+    App, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle,
+    SharedString, StyledText, Window, div, prelude::*, px, rgb,
+};
+use std::collections::HashMap;
+use synapbuddy_core::{
+    Note, Notebook,
+    markdown::{self, Block, BlockKind},
+};
+use uuid::Uuid;
 
-const INK: u32 = 0x282634;
-const MUTED: u32 = 0x69667a;
-const ACCENT: u32 = 0x6546cd;
-const RULE: u32 = 0xe7e5ed;
+const WELCOME: &str = include_str!("../../../assets/Welcome.md");
+const SETTINGS: &str = ".synap/settings.json";
+const CUSTOM: &str = ".synap/themes/custom.theme.json";
 
-pub enum Workspace {
-    Open(Box<NotebookView>),
-    Unavailable(String),
-}
-
-pub struct NotebookView {
-    book: Notebook,
-    storage: Storage,
-    editor: Entity<Editor>,
-    save_error: Option<String>,
-    list: ScrollHandle,
-    sidebar_open: bool,
-    narrow_list_open: bool,
-}
+pub struct Workspace(Result<Entity<Session>, String>);
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (storage, book) = match Storage::open() {
-            Ok(data) => data,
-            Err(error) => return Self::Unavailable(format!("{error:#}")),
-        };
+        Self(
+            Storage::open(WELCOME)
+                .map(|(storage, book)| cx.new(|cx| Session::new(storage, book, window, cx)))
+                .map_err(|error| format!("{error:#}")),
+        )
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        match &self.0 {
+            Ok(view) => div().size_full().child(view.clone()),
+            Err(error) => column()
+                .size_full()
+                .p_8()
+                .gap_4()
+                .bg(rgb(t.bg))
+                .text_color(rgb(t.ink))
+                .font_family(t.ui_font)
+                .child(tr(cx, "load-error"))
+                .child(error.clone())
+                .child(tr(cx, "preserved"))
+                .child(
+                    button("retry", tr(cx, "retry"), &theme(cx)).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            *this = Self::new(window, cx);
+                            cx.notify();
+                        },
+                    )),
+                ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Read,
+    Live,
+    Source,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Document,
+    Settings,
+    Theme,
+    Import,
+    Export,
+}
+
+struct Session {
+    storage: Storage,
+    book: Notebook,
+    editor: Entity<Editor>,
+    search: Entity<Editor>,
+    field: Entity<Editor>,
+    focus: FocusHandle,
+    list: ScrollHandle,
+    page: ScrollHandle,
+    sidebar: bool,
+    compact_list: bool,
+    view: View,
+    panel: Panel,
+    settings: Settings,
+    custom: String,
+    blocks: Vec<Block>,
+    embeds: HashMap<String, Entity<BlockView>>,
+    failed_assets: HashMap<String, String>,
+    save_error: Option<String>,
+    message: Option<String>,
+}
+
+impl Session {
+    fn new(storage: Storage, book: Notebook, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| Editor::new(book.current().text(), window, cx));
+        let search = cx.new(|cx| Editor::new("", window, cx));
+        let field = cx.new(|cx| Editor::new("", window, cx));
+        let focus = cx.focus_handle();
         cx.subscribe(&editor, |this, editor, _: &Changed, cx| {
-            if let Self::Open(view) = this {
-                view.book.set_text(editor.read(cx).text().to_owned());
-                view.save(cx);
+            let text = editor.read(cx).text();
+            if text != this.book.current().text() {
+                this.book.set_text(text.to_owned());
+                this.persist(cx);
             }
         })
         .detach();
-        Self::Open(Box::new(NotebookView {
-            book,
+        cx.subscribe(&search, |this, _, _: &Changed, cx| {
+            this.list.set_offset(Default::default());
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.apply_design(window, cx);
+        })
+        .detach();
+        let mut this = Self {
             storage,
+            book,
             editor,
-            save_error: None,
+            search,
+            field,
+            focus,
             list: ScrollHandle::new(),
-            sidebar_open: true,
-            narrow_list_open: false,
-        }))
+            page: ScrollHandle::new(),
+            sidebar: true,
+            compact_list: false,
+            view: View::Read,
+            panel: Panel::Document,
+            settings: Settings::default(),
+            custom: EXAMPLE.into(),
+            blocks: vec![],
+            embeds: HashMap::new(),
+            failed_assets: HashMap::new(),
+            save_error: None,
+            message: None,
+        };
+        this.load_preferences(window, cx);
+        this.show_current(window, cx);
+        this
     }
 
-    fn switch(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
-        let Self::Open(view) = self else { return };
+    fn problem(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        self.message = Some(format!("{} · {error:#}", tr(cx, "op-error")));
+        cx.notify();
+    }
+
+    fn persist(&mut self, cx: &mut Context<Self>) {
+        self.save_error = self
+            .storage
+            .save(&self.book)
+            .err()
+            .map(|e| format!("{e:#}"));
+        cx.notify();
+    }
+
+    fn write_asset(&mut self, path: &str, data: &str, cx: &mut Context<Self>) {
+        if let Err(e) = self.storage.write_asset(path, data) {
+            self.failed_assets.insert(path.into(), data.into());
+            self.save_error = Some(format!("{e:#}"));
+        } else {
+            self.failed_assets.remove(path);
+            if self.failed_assets.is_empty() && self.save_error.is_some() {
+                self.persist(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.persist(cx);
+        for (path, data) in std::mem::take(&mut self.failed_assets) {
+            self.write_asset(&path, &data, cx);
+        }
+    }
+
+    // Finalize transient form input before replacing a component. GPUI delivers
+    // events after this update, so flush changes synchronously before dropping views.
+    fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        for (path, view) in self.embeds.clone() {
+            let before = view.read(cx).data();
+            if !view.update(cx, |v, cx| v.finish_edit(window, cx)) {
+                return false;
+            }
+            let after = view.read(cx).data();
+            if after != before
+                && let Some(data) = after
+            {
+                self.write_asset(&path, &data, cx);
+            }
+        }
+        self.save_error.is_none() && self.failed_assets.is_empty()
+    }
+
+    fn show_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let note = self.book.current();
+        self.editor
+            .update(cx, |e, cx| e.open(note.text(), window, cx));
+        self.page.set_offset(Default::default());
+        self.panel = Panel::Document;
+        self.compact_list = false;
+        self.view = if note.text().is_empty() {
+            View::Live
+        } else {
+            View::Read
+        };
+        self.display(window, cx);
+    }
+
+    fn switch(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish(window, cx) {
+            return;
+        }
+        self.message = None;
         match id {
             Some(id) => {
-                if !view.book.select(id) {
+                if !self.book.select(id) {
                     return;
                 }
             }
             None => {
-                if let Err(error) = view.book.create() {
-                    view.save_error = Some(error.to_string());
-                    cx.notify();
+                if let Err(e) = self.book.create() {
+                    self.problem(e, cx);
                     return;
                 }
-                view.list.set_offset(Default::default());
+                self.list.set_offset(Default::default());
+                self.search.update(cx, |e, cx| e.open("", window, cx));
             }
         }
-        view.narrow_list_open = false;
-        view.editor.update(cx, |editor, cx| {
-            editor.open(view.book.current().text(), window, cx)
-        });
-        view.save(cx);
+        self.persist(cx);
+        self.show_current(window, cx);
     }
-}
 
-impl NotebookView {
-    fn save(&mut self, cx: &mut Context<Workspace>) {
-        self.save_error = self.storage.save(&self.book).err().map(|e| e.to_string());
+    fn display(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.embeds.clear();
+        self.blocks.clear();
+        match self.view {
+            View::Read => {
+                self.focus.focus(window, cx);
+                self.blocks = markdown::parse(self.book.current().text());
+                for block in &self.blocks {
+                    let BlockKind::Embed(reference) = &block.kind else {
+                        continue;
+                    };
+                    let path = reference.source.clone();
+                    if self.embeds.contains_key(&path) {
+                        continue;
+                    }
+                    let Ok(data) = self.storage.read_asset(&path) else {
+                        continue;
+                    };
+                    let child = cx.new(|cx| BlockView::new(&reference.kind, &data, window, cx));
+                    self.embeds.insert(path.clone(), child.clone());
+                    cx.subscribe(&child, move |this, child, event: &BlockChanged, cx| {
+                        if this.embeds.get(&path) == Some(&child) {
+                            this.write_asset(&path, &event.0, cx);
+                        }
+                    })
+                    .detach();
+                }
+            }
+            View::Live | View::Source => self.editor.update(cx, |e, cx| {
+                e.set_live(self.view == View::Live, cx);
+                e.focus(window, cx);
+            }),
+        }
         cx.notify();
     }
 
-    fn sidebar(&self, cx: &mut Context<Workspace>) -> Div {
-        let mut list = div()
-            .id("notes")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.list);
-        for note in self.book.notes().iter().rev() {
-            let id = note.id();
-            let active = id == self.book.current().id();
-            list = list.child(
-                row()
-                    .id(("note", id))
-                    .h(px(38.))
-                    .px_3()
-                    .mb_1()
-                    .gap_3()
-                    .cursor_pointer()
-                    .rounded(px(7.))
-                    .text_sm()
-                    .when(active, |s| {
-                        s.bg(rgb(0xe7e1fb))
-                            .text_color(rgb(0x5135ae))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!active, |s| s.hover(|s| s.bg(rgb(0xecebf3))))
-                    .child(page_icon())
-                    .child(div().truncate().child(note.title().to_owned()))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.switch(Some(id), window, cx)),
-                    ),
-            );
+    fn change_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish(window, cx) {
+            return;
         }
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(rgb(0xf6f5fa))
-            .border_r_1()
-            .border_color(rgb(RULE))
-            .px_3()
-            .child(
-                row()
-                    .h(px(76.))
-                    .px_2()
-                    .gap_3()
-                    .child(logo())
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("SynapBuddy"),
-            )
-            .child(
-                row()
-                    .id("new")
-                    .mx_1()
-                    .h(px(38.))
-                    .gap_2()
-                    .cursor_pointer()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(0xffffff))
-                    .bg(rgb(ACCENT))
-                    .hover(|s| s.bg(rgb(0x5536bd)))
-                    .child(div().text_lg().child("+"))
-                    .child("New note")
-                    .on_click(cx.listener(|this, _, window, cx| this.switch(None, window, cx))),
-            )
-            .child(
-                row()
-                    .mt_7()
-                    .mb_2()
-                    .px_3()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("NOTES")
-                    .child(self.book.notes().len().to_string()),
-            )
-            .child(list)
+        self.view = view;
+        self.display(window, cx);
     }
 
-    fn document(&self, narrow: bool, cx: &mut Context<Workspace>) -> Div {
-        let count = self.book.current().text().split_whitespace().count();
-        let label = if count == 1 { "word" } else { "words" };
-        let pad = if narrow { px(22.) } else { px(54.) };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                row()
-                    .h(px(58.))
-                    .flex_shrink_0()
-                    .px_5()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(rgb(RULE))
-                    .text_sm()
-                    .text_color(rgb(MUTED))
-                    .child(
-                        row()
-                            .id("sidebar")
-                            .cursor_pointer()
-                            .p_2()
-                            .rounded_md()
-                            .hover(|s| s.bg(rgb(0xf0edf9)))
-                            .child(
-                                div()
-                                    .w(px(18.))
-                                    .h(px(15.))
-                                    .rounded(px(3.))
-                                    .border_1()
-                                    .border_color(rgb(MUTED))
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(px(6.))
-                                            .border_r_1()
-                                            .border_color(rgb(MUTED)),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Workspace::Open(view) = this {
-                                    if narrow {
-                                        view.narrow_list_open = true;
-                                    } else {
-                                        view.sidebar_open = !view.sidebar_open;
-                                    }
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .when(!narrow, |s| {
-                        s.child("Notes")
-                            .child(div().text_color(rgb(0xb9b5c5)).child("/"))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(INK))
-                            .child(self.book.current().title().to_owned()),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .justify_center()
-                    .px(pad)
-                    .pt(px(46.))
-                    .child(div().size_full().max_w(px(720.)).child(self.editor.clone())),
-            )
-            .child(
-                row()
-                    .border_t_1()
-                    .border_color(rgb(RULE))
-                    .px_5()
-                    .py_3()
-                    .gap_2()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .map(|s| {
-                        if let Some(message) = &self.save_error {
-                            s.text_color(rgb(0xac3131))
-                                .child(format!("Unsaved · {message}"))
-                        } else {
-                            s.child(div().size(px(7.)).rounded_full().bg(rgb(0x329773)))
-                                .child(if cfg!(target_family = "wasm") {
-                                    "Local to this browser"
-                                } else {
-                                    "Local to this device"
-                                })
-                                .child(div().flex_1())
-                                .child(format!("{count} {label}"))
-                        }
-                    }),
-            )
-    }
-}
-
-fn row() -> Div {
-    div().flex().items_center()
-}
-
-fn page_icon() -> Div {
-    div()
-        .flex_shrink_0()
-        .w(px(13.))
-        .h(px(16.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(rgb(0x888399))
-        .px(px(2.))
-        .pt(px(4.))
-        .child(div().h_px().bg(rgb(0x888399)))
-        .child(div().mt(px(3.)).w(px(5.)).h_px().bg(rgb(0x888399)))
-}
-
-fn logo() -> Div {
-    let ring = |x, y| {
-        div()
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .size(px(13.))
-            .rounded_full()
-            .border_2()
-            .border_color(rgb(0xffffff))
-    };
-    div()
-        .relative()
-        .size(px(32.))
-        .rounded(px(10.))
-        .bg(rgb(ACCENT))
-        .child(ring(6., 13.))
-        .child(ring(13., 6.))
-}
-
-impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = div()
-            .size_full()
-            .flex()
-            .font_family("IBM Plex Sans")
-            .bg(rgb(0xffffff))
-            .text_color(rgb(INK));
-        let narrow = window.viewport_size().width < px(660.);
-        match self {
-            Self::Unavailable(message) => root
-                .flex_col()
-                .p_8()
-                .gap_4()
-                .child("Unable to open your notebook")
-                .child(message.clone())
-                .child("Your existing data has been left untouched."),
-            Self::Open(view) => root
-                .when(
-                    if narrow {
-                        view.narrow_list_open
-                    } else {
-                        view.sidebar_open
-                    },
-                    |s| {
-                        s.child(
-                            div()
-                                .h_full()
-                                .flex_shrink_0()
-                                .map(|s| if narrow { s.w_full() } else { s.w(px(246.)) })
-                                .child(view.sidebar(cx)),
-                        )
-                    },
-                )
-                .when(!narrow || !view.narrow_list_open, |s| {
-                    s.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .child(view.document(narrow, cx)),
-                    )
-                }),
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mods = event.keystroke.modifiers;
+        match event.keystroke.key.as_str() {
+            "escape" if self.panel != Panel::Document => self.back(window, cx),
+            "escape" if self.compact_list => {
+                self.compact_list = false;
+                cx.notify();
+            }
+            "n" if mods.secondary(cx) => self.switch(None, window, cx),
+            "," if mods.secondary(cx) => self.open_panel(Panel::Settings, window, cx),
+            "f" if mods.secondary(cx) => {
+                self.compact_list = self.narrow(window, cx);
+                self.sidebar = true;
+                self.search
+                    .update(cx, |e, cx| e.select_range(0..e.text().len(), window, cx));
+                cx.notify();
+            }
+            _ => return,
         }
+        cx.stop_propagation();
     }
 }
