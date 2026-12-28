@@ -7,3 +7,4 @@
 - Use semantic theme tokens and shared components. Default to the system appearance. Localize UI and accessibility strings in both Fluent catalogs. Keep storage keys, identifiers and content independent of the display language.
 - Add a regression test for behavior changes. Run formatting, locked workspace tests, Clippy on native and Wasm, and the static web build per README. Exercise changes to input, themes or layout in real windows, including dark, light and compact layouts. Use isolated temporary data for smoke tests.
 - Update the relevant format documentation and schemas together. Keep the README accurate about limitations and distinguish shipped features from plans. Review staged paths before each commit.
+- Keep checks local. Do not enable GitHub Actions or add workflows unless the owner explicitly requests it.
