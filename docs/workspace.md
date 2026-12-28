@@ -27,6 +27,12 @@ Desktop uses the OS local application data directory or `SYNAPBUDDY_DATA_DIR`. T
 
 The [manifest schema](../schemas/workspace-v1.json) describes a workspace ID, a nonempty array of unique document IDs in creation order, and the active document ID. The active ID must appear in the array. Use the lowercase hyphenated representation of UUIDs. Users can change a title without breaking references because filenames follow document IDs. The manifest determines membership. Dropping an unlisted Markdown file into `Notes/` does not add it.
 
+## Note actions and trash
+
+Right-click a note or use its three-dot button. Rename edits the first Markdown heading if it starts the note. For notes beginning with prose or other content it inserts a heading so the body remains intact. F2 renames the open note. Copy Markdown takes the body without the managed header. Duplicate creates a new note with fresh IDs and independent copies of all recognized structured files. Multiple references to the same asset still share one copy within the duplicate. Unknown extension payloads remain unchanged.
+
+Move to trash moves the ID from `notes` to an optional `trash` array in the manifest, oldest removal first. The arrays must be disjoint. The Markdown and all attachments stay in place. If no active notes remain, the app creates a blank one. Trash in the sidebar lists the most recently removed notes first. Restore brings the original ID and file back, without changing its text or revision. There is no permanent delete command. Back up the entire workspace directory to include trashed notes. The older client cannot open manifests with a trash field.
+
 ## Documents
 
 ~~~markdown
@@ -56,7 +62,7 @@ Use workspace-relative references with forward slashes. The accepted asset stems
 
 ## Transfer between stores
 
-The [JSON bundle](../schemas/workspace-bundle-v1.json) contains `version` 1, `active`, an ordered `documents` array of complete Markdown strings and an `assets` object mapping each referenced rich path to its original JSON string. Export includes **all documents**. It excludes local preferences, themes, unattached files, the source workspace ID and arbitrary external media. Treat copied bundles as private, including on shared clipboards.
+The [JSON bundle](../schemas/workspace-bundle-v1.json) contains `version` 1, `active`, an ordered `documents` array of complete Markdown strings and an `assets` object mapping each referenced rich path to its original JSON string. Export includes **all active documents**. It excludes trash, local preferences, themes, unattached files, the source workspace ID and arbitrary external media. Restore existing trashed IDs before importing documents with those IDs. Treat copied bundles as private, including on shared clipboards.
 
 Import adds documents to the destination workspace and selects the imported active document. Identical IDs with identical contents are reused. Conflicting documents or assets, invalid supported rich content, missing references, duplicate IDs and extra asset entries reject the bundle before writing. Unknown fences stay as Markdown. Files used by unrecognized plugins do not travel automatically. Transfer is a one-time copy. Changes after transfer do not synchronize.
 

@@ -17,6 +17,12 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/id" }
+    },
+    "trash": {
+      "type": "array",
+      "description": "Recoverable document UUIDs ordered by removal, oldest first. Must be disjoint from notes.",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
     }
   },
   "$defs": {

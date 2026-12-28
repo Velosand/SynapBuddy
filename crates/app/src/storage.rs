@@ -23,6 +23,8 @@ struct Manifest {
     id: Uuid,
     active: Uuid,
     notes: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trash: Vec<Uuid>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -44,6 +46,7 @@ pub struct Storage {
     manifest: Option<String>,
     active: Option<Uuid>,
     indexed_count: usize,
+    trash: Vec<Uuid>,
     stored: HashMap<Uuid, StoredNote>,
     assets: RefCell<HashMap<String, String>>,
 }
@@ -107,6 +110,7 @@ impl Storage {
             manifest: None,
             active: None,
             indexed_count: 0,
+            trash: Vec::new(),
             stored: HashMap::new(),
             assets: RefCell::default(),
         };
@@ -151,6 +155,15 @@ impl Storage {
             notes.push(note);
         }
         let book = Notebook::from_notes(manifest.id, notes, manifest.active)?;
+        let mut unique = HashSet::new();
+        ensure!(
+            manifest
+                .trash
+                .iter()
+                .all(|id| !id.is_nil() && !stored.contains_key(id) && unique.insert(id)),
+            "Invalid trash entries"
+        );
+        self.trash = manifest.trash;
         self.manifest = Some(raw);
         self.active = Some(manifest.active);
         self.indexed_count = book.notes().len();
@@ -212,6 +225,7 @@ impl Storage {
                 id: book.id(),
                 active: book.current().id(),
                 notes: book.notes().iter().map(Note::id).collect(),
+                trash: self.trash.clone(),
             };
             let raw = serde_json::to_string_pretty(&manifest)? + "\n";
             self.verify(MANIFEST, self.manifest.as_deref())?;
@@ -231,6 +245,100 @@ impl Storage {
             .borrow_mut()
             .insert(path.to_owned(), raw.clone());
         Ok(raw)
+    }
+
+    pub fn trash_ids(&self) -> &[Uuid] {
+        &self.trash
+    }
+
+    pub fn trashed_note(&self, id: Uuid) -> Result<Note> {
+        ensure!(self.trash.contains(&id), "Missing trash entry");
+        Ok(Note::from_markdown(
+            &self.required(&path_for(id))?,
+            Some(id),
+        )?)
+    }
+
+    /// Only membership changes. Files stay in place, including shared attachments.
+    pub fn trash_note(&mut self, book: &mut Notebook, id: Uuid) -> Result<()> {
+        let mut next = book.clone();
+        next.remove(id)?;
+        self.verify(
+            &path_for(id),
+            self.stored.get(&id).map(|note| note.raw.as_str()),
+        )?;
+        self.trash.push(id);
+        if let Err(error) = self.save(&next) {
+            self.trash.pop();
+            return Err(error);
+        }
+        self.stored.remove(&id);
+        *book = next;
+        Ok(())
+    }
+
+    pub fn restore_note(&mut self, book: &mut Notebook, id: Uuid) -> Result<()> {
+        let index = self
+            .trash
+            .iter()
+            .position(|v| *v == id)
+            .context("Missing trash entry")?;
+        let raw = self.required(&path_for(id))?;
+        let note = Note::from_markdown(&raw, Some(id))?;
+        let revision = note.revision();
+        let mut next = book.clone();
+        next.add(note)?;
+        self.stored.insert(id, StoredNote { raw, revision });
+        self.trash.remove(index);
+        if let Err(error) = self.save(&next) {
+            self.stored.remove(&id);
+            self.trash.insert(index, id);
+            return Err(error);
+        }
+        *book = next;
+        Ok(())
+    }
+
+    /// Clone supported sidecars once per distinct source, preserving aliases
+    /// within the copy. Give each new occurrence a fresh embed ID.
+    pub fn duplicate_note(&mut self, book: &mut Notebook, id: Uuid, title: &str) -> Result<()> {
+        self.verify(MANIFEST, self.manifest.as_deref())?;
+        self.verify(&path_for(id), self.stored.get(&id).map(|s| s.raw.as_str()))?;
+        let original = book.note(id).context("Unknown document")?;
+        let mut next = book.clone();
+        next.add(original.duplicate(title))?;
+        let mut text = next.current().text().to_string();
+        let mut copies: HashMap<String, (String, String)> = HashMap::new();
+        for block in parse(&text).into_iter().rev() {
+            let BlockKind::Embed(reference) = block.kind else {
+                continue;
+            };
+            let path = &reference.source;
+            if !copies.contains_key(path) {
+                ensure!(valid_asset(path), "Invalid asset {path}");
+                let raw = self.required(path)?;
+                let mut asset = Asset::decode(&reference.kind, &raw)
+                    .with_context(|| format!("Invalid asset {path}"))?;
+                let (folder, _) = path.split_once('/').context("Missing asset folder")?;
+                asset.id = Uuid::new_v4();
+                let cloned = format!("{folder}/{}.{}.json", asset.id, reference.kind);
+                copies.insert(path.clone(), (cloned, asset.encode()));
+            }
+            let raw = &text[block.range.clone()];
+            let start = block.range.start + raw.find('{').context("Missing reference")?;
+            let end = block.range.start + raw.rfind('}').context("Missing reference")? + 1;
+            let mut json: serde_json::Value = serde_json::from_str(&text[start..end])?;
+            json["id"] = Uuid::new_v4().to_string().into();
+            json["source"] = copies[path].0.clone().into();
+            text.replace_range(start..end, &json.to_string());
+        }
+        next.set_text(text);
+        for (path, data) in copies.into_values() {
+            self.write_asset(&path, &data)?;
+        }
+        self.save(&next)?;
+        *book = next;
+        Ok(())
     }
 
     pub fn write_asset(&mut self, path: &str, data: &str) -> Result<()> {
@@ -279,6 +387,10 @@ impl Storage {
         for raw in bundle.documents {
             let note = Note::from_markdown(&raw, None)?;
             let id = note.id();
+            ensure!(
+                !self.trash.contains(&id),
+                "Restore {id} from trash before importing"
+            );
             ensure!(
                 seen.insert(id) && note.markdown() == raw,
                 "Missing, noncanonical or duplicate document metadata"
@@ -476,11 +588,97 @@ mod platform {
 mod tests {
     use super::*;
     use std::fs;
-    use synapbuddy_core::rich::Body;
     use tempfile::TempDir;
 
     fn open(dir: &TempDir) -> Result<(Storage, Notebook)> {
         Storage::load(platform::Backend::at(dir.path().into())?, "# Welcome")
+    }
+
+    fn example_drawing() -> String {
+        serde_json::json!({"version":1,"id":Uuid::new_v4(),"kind":"drawing","strokes":[]})
+            .to_string()
+    }
+
+    #[test]
+    fn trash_survives_reload_excludes_exports_and_restores_original() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, mut book) = open(&dir)?;
+        let id = book.current().id();
+        let original = book.current().markdown();
+        let old_bundle = storage.export(&book)?;
+        storage.trash_note(&mut book, id)?;
+        assert_eq!(storage.trash_ids(), &[id]);
+        assert_ne!(book.current().id(), id);
+        assert!(!storage.export(&book)?.contains("Welcome"));
+        assert!(storage.import(&mut book, &old_bundle).is_err());
+        drop(storage);
+        let (mut storage, mut book) = open(&dir)?;
+        assert_eq!(storage.trashed_note(id)?.markdown(), original);
+        storage.restore_note(&mut book, id)?;
+        assert!(storage.trash_ids().is_empty());
+        assert_eq!(book.current().id(), id);
+        assert_eq!(storage.reload()?.current().markdown(), original);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_trash_does_not_hide_or_overwrite_any_notes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, mut book) = open(&dir)?;
+        let id = book.current().id();
+        book.create()?;
+        storage.save(&book)?;
+        let active = book.current().id();
+        fs::write(dir.path().join(MANIFEST), "outside change")?;
+        assert!(storage.trash_note(&mut book, id).is_err());
+        assert!(storage.trash_ids().is_empty());
+        assert_eq!(book.current().id(), active);
+        assert_eq!(book.notes().len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_clones_references_and_keeps_unknown_fences() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, mut book) = open(&dir)?;
+        let path = "drawings/sketch.drawing.json";
+        let drawing = example_drawing();
+        storage.write_asset(path, &drawing)?;
+        let embed =
+            format!("~~~synap:drawing\n{{\"id\":\"a\",\"source\":\"{path}\",\"extra\":true}}\n~~~");
+        let opaque = "~~~synap:unknown\nhello\n~~~";
+        let original = format!("# First\n{embed}\n{embed}\n{opaque}");
+        book.set_text(original.clone());
+        storage.save(&book)?;
+        let id = book.current().id();
+        storage.duplicate_note(&mut book, id, "Second")?;
+        let current = book.current();
+        assert_eq!(current.title(), "Second");
+        assert_ne!(current.id(), id);
+        assert!(current.text().ends_with(opaque));
+        assert!(current.text().contains("\"extra\":true"));
+        let refs = parse(current.text())
+            .into_iter()
+            .filter_map(|block| {
+                if let BlockKind::Embed(embed) = block.kind {
+                    Some(embed)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(refs.len(), 2);
+        assert_ne!(refs[0].id, refs[1].id);
+        assert_eq!(refs[0].source, refs[1].source);
+        assert_ne!(refs[0].source, path);
+        assert_ne!(
+            Asset::decode("drawing", &storage.read_asset(&refs[0].source)?)
+                .unwrap()
+                .id,
+            Asset::decode("drawing", &drawing).unwrap().id
+        );
+        assert_eq!(storage.reload()?.note(id).unwrap().text(), original);
+        Ok(())
     }
 
     #[test]
@@ -584,7 +782,7 @@ mod tests {
         let (mut store, mut source) = open(&src)?;
         let (mut destination, mut book) = open(&dest)?;
         let path = "drawings/sketch.drawing.json";
-        let drawing = Asset::new(Body::Drawing { strokes: vec![] }).encode();
+        let drawing = example_drawing();
         source.set_text(format!(
             "# Design\n~~~synap:drawing\n{{\"id\":\"a\",\"source\":\"{path}\"}}\n~~~"
         ));

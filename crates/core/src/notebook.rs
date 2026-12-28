@@ -58,11 +58,65 @@ impl Note {
             .find(|line| !line.is_empty())
             .unwrap_or_default();
         let body = line.trim_start_matches('#');
-        if (1..=6).contains(&(line.len() - body.len())) && body.starts_with(char::is_whitespace) {
+        if (1..=6).contains(&(line.len() - body.len()))
+            && (body.is_empty() || body.starts_with(char::is_whitespace))
+        {
             body.trim_start()
         } else {
             line
         }
+    }
+
+    /// Only replace an explicit heading. In a document starting with prose,
+    /// a list or a fence, inserting a heading preserves the original body.
+    fn with_title(&self, title: &str) -> String {
+        let eol = if self.text.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let start = self.text.len() - self.text.trim_start().len();
+        let indentation = self.text[..start].rsplit('\n').next().unwrap_or("");
+        let line = self.text[start..].lines().next().unwrap_or_default();
+        let body = line.trim_start_matches('#');
+        let level = line.len() - body.len();
+        if indentation.len() <= 3
+            && indentation.bytes().all(|c| c == b' ')
+            && (1..=6).contains(&level)
+            && (body.is_empty() || body.starts_with(char::is_whitespace))
+        {
+            let mut text = self.text.clone();
+            text.replace_range(start + level..start + line.len(), &format!(" {title}"));
+            return text;
+        }
+        if self.text.trim().is_empty() {
+            format!("# {title}")
+        } else {
+            format!("# {title}{eol}{eol}{}", self.text)
+        }
+    }
+
+    /// Copy opaque front matter, assigning the managed fields afresh.
+    pub fn duplicate(&self, title: &str) -> Self {
+        let mut copy = Self::new(self.with_title(title));
+        copy.header = self
+            .header
+            .split_inclusive('\n')
+            .filter(|s| !s.starts_with("id:") && !s.starts_with("revision:"))
+            .collect();
+        copy
+    }
+
+    fn set_title(&mut self, title: &str) -> Result<(), NotebookError> {
+        let title = title.trim();
+        if title.is_empty() || title.contains(['\n', '\r']) {
+            return Err(NotebookError::Metadata("title"));
+        }
+        if self.title() != title {
+            self.text = self.with_title(title);
+            self.revision += 1;
+        }
+        Ok(())
     }
 
     /// Import ordinary Markdown as well as native files. Leave unrelated front matter opaque.
@@ -146,7 +200,7 @@ fn split_metadata(source: &str) -> Option<(&str, &str)> {
 }
 
 /// An ordered, nonempty notebook. IDs stay stable through edits and reordering.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Notebook {
     id: Uuid,
     notes: Vec<Note>,
@@ -188,6 +242,48 @@ impl Notebook {
         &self.notes[self.selected]
     }
 
+    pub fn note(&self, id: Uuid) -> Option<&Note> {
+        self.notes.iter().find(|note| note.id == id)
+    }
+
+    pub fn rename(&mut self, id: Uuid, title: &str) -> Result<(), NotebookError> {
+        self.notes
+            .iter_mut()
+            .find(|note| note.id == id)
+            .ok_or(NotebookError::InvalidNotes)?
+            .set_title(title)
+    }
+
+    /// Retain the current document if possible. Removing the last document
+    /// creates an empty one so the editor always has a valid target.
+    pub fn remove(&mut self, id: Uuid) -> Result<(), NotebookError> {
+        let index = self
+            .notes
+            .iter()
+            .position(|note| note.id == id)
+            .ok_or(NotebookError::InvalidNotes)?;
+        self.notes.remove(index);
+        if self.notes.is_empty() {
+            self.notes.push(Note::new(String::new()));
+        }
+        if index < self.selected {
+            self.selected -= 1;
+        } else if index == self.selected {
+            self.selected = index.min(self.notes.len() - 1);
+        }
+        Ok(())
+    }
+
+    pub fn add(&mut self, note: Note) -> Result<(), NotebookError> {
+        if self.note(note.id).is_some() {
+            return Err(NotebookError::InvalidNotes);
+        }
+        self.notes.try_reserve(1).map_err(|_| NotebookError::Full)?;
+        self.selected = self.notes.len();
+        self.notes.push(note);
+        Ok(())
+    }
+
     pub fn select(&mut self, id: Uuid) -> bool {
         let Some(index) = self.notes.iter().position(|n| n.id == id) else {
             return false;
@@ -197,10 +293,7 @@ impl Notebook {
     }
 
     pub fn create(&mut self) -> Result<(), NotebookError> {
-        self.notes.try_reserve(1).map_err(|_| NotebookError::Full)?;
-        self.selected = self.notes.len();
-        self.notes.push(Note::new(String::new()));
-        Ok(())
+        self.add(Note::new(String::new()))
     }
 
     pub fn set_text(&mut self, text: String) {
@@ -253,6 +346,40 @@ impl Notebook {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_copy_and_remove_keep_content_and_selection() {
+        let code = Note::new("    # inside code".into());
+        assert_eq!(code.with_title("Snippet"), "# Snippet\n\n    # inside code");
+        let blank = Note::new("## \r\nBody".into());
+        assert_eq!(blank.title(), "");
+        assert_eq!(blank.with_title("Name"), "## Name\r\nBody");
+        let mut book = Notebook::new("A paragraph\n\n~~~synap:unknown\n[]\n~~~".into());
+        let first = book.current().id();
+        let body = book.current().text().to_string();
+        book.rename(first, "Heading").unwrap();
+        assert_eq!(book.current().text(), format!("# Heading\n\n{body}"));
+        book.rename(first, "Revised").unwrap();
+        assert_eq!(book.current().text(), format!("# Revised\n\n{body}"));
+        assert!(book.rename(first, "bad\nname").is_err());
+        let source = book
+            .current()
+            .markdown()
+            .replace("revision: 3", "revision: 3\ncustom: true");
+        let copy = Note::from_markdown(&source, None)
+            .unwrap()
+            .duplicate("Second");
+        assert!(copy.markdown().contains("custom: true"));
+        assert_eq!(copy.revision(), 1);
+        let second = copy.id();
+        assert_ne!(second, first);
+        book.add(copy).unwrap();
+        book.remove(first).unwrap();
+        assert_eq!(book.current().id(), second);
+        book.remove(second).unwrap();
+        assert!(book.current().text().is_empty());
+        assert_eq!(book.notes().len(), 1);
+    }
 
     #[test]
     fn revisions_and_ids_survive_round_trip() {

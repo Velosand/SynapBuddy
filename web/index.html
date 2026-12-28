@@ -13,6 +13,10 @@
 <body>
   <div id="startup" role="status">Opening SynapBuddy…</div>
   <script type="module">
+    // Let GPUI own the secondary click on the notebook canvas.
+    document.addEventListener("contextmenu", event => {
+      if (event.target instanceof HTMLCanvasElement) event.preventDefault();
+    });
     const status = document.getElementById("startup");
     try {
       const { default: init } = await import("./synapbuddy.js");

@@ -1,5 +1,6 @@
 use super::document::title;
 use super::*;
+use gpui::MouseButton;
 
 impl Session {
     pub(super) fn narrow(&self, window: &Window, cx: &App) -> bool {
@@ -52,7 +53,10 @@ impl Session {
             }
             count += 1;
             let id = note.id();
-            let active = id == self.book.current().id() && self.panel == Panel::Document;
+            let active = self.actions.target().map_or_else(
+                || id == self.book.current().id() && self.panel == Panel::Document,
+                |target| target == id,
+            );
             let label = title(note, cx);
             list = list.child(
                 control(SharedString::from(id.to_string()), label.clone(), t)
@@ -66,7 +70,35 @@ impl Session {
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .child(icon("note", if active { t.accent } else { t.muted }))
-                    .child(div().min_w_0().truncate().child(label))
+                    .pr_1()
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(
+                        control(
+                            SharedString::from(format!("more-{id}")),
+                            tr(cx, "note-actions"),
+                            t,
+                        )
+                        .px_0()
+                        .size(px(t.ui_size + 10.))
+                        .text_color(rgb(if active { t.accent } else { t.muted }))
+                        .child(super::notes::glyph(
+                            "more",
+                            if active { t.accent } else { t.muted },
+                        ))
+                        .on_click(cx.listener(
+                            move |this, event: &gpui::ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.open_actions(id, event.position(), window, cx);
+                            },
+                        )),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_actions(id, event.position, window, cx);
+                        }),
+                    )
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.switch(Some(id), window, cx)),
                     ),
@@ -165,6 +197,26 @@ impl Session {
             )
             .child(list)
             .child(
+                control("trash", tr(cx, "note-trash-list"), t)
+                    .justify_start()
+                    .w_full()
+                    .my_2()
+                    .child(super::notes::glyph("note-trash", t.muted))
+                    .child(tr(cx, "note-trash-list"))
+                    .child(div().flex_1())
+                    .when(!self.storage.trash_ids().is_empty(), |s| {
+                        s.child(
+                            div()
+                                .rounded(px(t.radius))
+                                .px_2()
+                                .bg(rgb(t.selected))
+                                .text_color(rgb(t.accent))
+                                .child(self.storage.trash_ids().len().to_string()),
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.open_trash(window, cx))),
+            )
+            .child(
                 row().border_t_1().border_color(rgb(t.border)).py_3().child(
                     control("settings", tr(cx, "settings"), t)
                         .w_full()
@@ -213,18 +265,7 @@ impl Session {
             .child(div().flex_1())
             .child(format!("r{}", note.revision()))
             .child("·")
-            .child(words(
-                cx,
-                if self.view == View::Read && self.inline.is_none() {
-                    self.blocks
-                        .iter()
-                        .filter(|block| !matches!(block.kind, BlockKind::Embed(_)))
-                        .map(|block| block.text.split_whitespace().count())
-                        .sum()
-                } else {
-                    note.text().split_whitespace().count()
-                },
-            ))
+            .child(words(cx, self.editor.read(cx).word_count()))
     }
 }
 
@@ -330,6 +371,9 @@ impl Render for Session {
                 self.preferences(&t, cx)
             };
             root = root.child(main.child(div().flex_1().min_h_0().child(content)));
+        }
+        if let Some(overlay) = self.note_overlay(window, &t, cx) {
+            root = root.child(overlay);
         }
         root
     }
