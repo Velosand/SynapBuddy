@@ -62,6 +62,7 @@ impl Session {
             return;
         }
         self.message = None;
+        self.link = None;
         self.compact_list = false;
         self.focus.focus(window, cx);
         if matches!(panel, Panel::Theme | Panel::Export | Panel::Import) {
@@ -89,9 +90,7 @@ impl Session {
         if self.panel == Panel::Settings {
             self.panel = Panel::Document;
             self.message = None;
-            if self.view != View::Read {
-                self.editor.update(cx, |e, cx| e.focus(window, cx));
-            }
+            self.editor.update(cx, |e, cx| e.focus(window, cx));
             cx.notify();
         } else {
             self.open_panel(Panel::Settings, window, cx);

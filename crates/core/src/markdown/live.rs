@@ -9,6 +9,8 @@ pub struct Line {
     pub spans: Vec<Span>,
     pub heading: u8,
     pub bullet: Option<String>,
+    /// Source byte of the check mark, and its visible state.
+    pub task: Option<(usize, bool)>,
     pub quote: bool,
     pub code: bool,
     pub divider: bool,
@@ -132,6 +134,13 @@ fn prefix(line: &mut Line, raw: &str, kind: Option<&BlockKind>) {
                     + marker.len()
                     + usize::from(trimmed[marker.len()..].starts_with([' ', '\t']));
                 line.bullet = Some(if ordered { marker.into() } else { "•".into() });
+                if let Some(task) = raw[skip..].get(..3)
+                    && matches!(task, "[ ]" | "[x]" | "[X]")
+                    && (raw.len() == skip + 3 || raw[skip + 3..].starts_with([' ', '\t']))
+                {
+                    line.task = Some((line.source.start + skip + 1, task != "[ ]"));
+                    skip += 3 + usize::from(raw.len() > skip + 3);
+                }
             }
         }
         Some(BlockKind::Code(_)) => line.code = true,
@@ -219,6 +228,16 @@ pub fn project(source: &str) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn task_marker_points_to_exact_byte() {
+        let text = "ź\n\n- [x] **done**\n- [ ] next";
+        let lines = project(text);
+        assert_eq!(lines[2].text, "done");
+        assert_eq!(lines[2].task, Some((text.find('x').unwrap(), true)));
+        assert_eq!(lines[3].text, "next");
+        assert!(!lines[3].task.unwrap().1);
+    }
+
     #[test]
     fn inline_offsets_keep_markers_out_of_replacements() {
         let text = "# A **Żółw** and _tea_ [link](https://a) \x60x\x60";

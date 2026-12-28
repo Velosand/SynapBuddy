@@ -135,6 +135,8 @@ pub fn icon(key: &str, color: u32) -> gpui::Svg {
         "heading" => "M5 4V20M19 4V20M5 12H19",
         "code" => "M7 7L2 12L7 17M17 7L22 12L17 17M14 4L10 20",
         "bullet" => "M3 6H4M3 12H4M3 18H4M9 6H21M9 12H21M9 18H21",
+        "task" => "M20 11V20H4V4H14M8 11L12 15L21 5",
+        "check" => "M5 12L10 17L19 7",
         "quote" => "M4 12H10V6H4V12Q4 17 8 18M14 12H20V6H14V12Q14 17 18 18",
         "link" => "M10 7L12 5A5 5 0 0 1 19 12L17 14M14 17L12 19A5 5 0 0 1 5 12L7 10M8 16L16 8",
         _ => "M5 12H19",

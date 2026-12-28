@@ -50,6 +50,7 @@ bold = Pogrubienie
 italic = Kursywa
 heading = Nagłówek
 bullet = Lista
+task = Lista zadań
 quote = Cytat
 code = Kod
 link = Odnośnik

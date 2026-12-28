@@ -8,6 +8,7 @@ pub enum Format {
     Code,
     Heading,
     Bullet,
+    Task,
     Quote,
     Link,
     Undo,
@@ -105,6 +106,7 @@ pub(super) fn format_change(text: &str, range: Range<usize>, command: Format) ->
         Format::Link => ("[", "](https://)"),
         Format::Heading => return Some(prefix_lines(text, range, "## ")),
         Format::Bullet => return Some(prefix_lines(text, range, "- ")),
+        Format::Task => return Some(prefix_lines(text, range, "- [ ] ")),
         Format::Quote => return Some(prefix_lines(text, range, "> ")),
         Format::Undo | Format::Redo => return None,
     };

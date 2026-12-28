@@ -1,23 +1,21 @@
-//! Single-window application shell. Source text stays authoritative in all three modes.
+//! Single-window application shell. Live and Source share one Markdown buffer.
 mod document;
+mod notes;
 mod preferences;
 mod shell;
 
 use crate::{
     blocks::{self, BlockChanged, BlockView},
     design::{self, *},
-    editor::{self, Changed, Editor, Format},
+    editor::{Changed, Editor, Format, RequestLink},
     storage::Storage,
 };
 use gpui::{
     App, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, ScrollHandle,
-    SharedString, StyledText, Window, div, prelude::*, px, rgb,
+    SharedString, Window, div, prelude::*, px, rgb,
 };
 use std::collections::HashMap;
-use synapbuddy_core::{
-    Note, Notebook,
-    markdown::{self, Block, BlockKind},
-};
+use synapbuddy_core::{Note, Notebook, markdown};
 use uuid::Uuid;
 
 const WELCOME: &str = include_str!("../../../assets/Welcome.md");
@@ -65,7 +63,6 @@ impl Render for Workspace {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
-    Read,
     Live,
     Source,
 }
@@ -79,22 +76,21 @@ enum Panel {
 }
 
 struct Session {
+    actions: notes::NoteActions,
     storage: Storage,
     book: Notebook,
     editor: Entity<Editor>,
     search: Entity<Editor>,
     field: Entity<Editor>,
+    link: Option<Entity<Editor>>,
     focus: FocusHandle,
     list: ScrollHandle,
-    page: ScrollHandle,
     sidebar: bool,
     compact_list: bool,
     view: View,
     panel: Panel,
     settings: Settings,
     custom: String,
-    blocks: Vec<Block>,
-    inline: Option<(usize, Entity<Editor>)>,
     embeds: HashMap<String, Entity<BlockView>>,
     failed_assets: HashMap<String, String>,
     save_error: Option<String>,
@@ -107,11 +103,28 @@ impl Session {
         let search = cx.new(|cx| Editor::new("", window, cx));
         let field = cx.new(|cx| Editor::new("", window, cx));
         let focus = cx.focus_handle();
-        cx.subscribe(&editor, |this, editor, _: &Changed, cx| {
+        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &editor,
+            window,
+            |this, editor, _: &RequestLink, window, cx| {
+                let target = editor.read(cx).link_target().unwrap_or_default();
+                let field = cx.new(|cx| Editor::new(&target, window, cx));
+                field.update(cx, |field, cx| {
+                    field.set_placeholder("https://".into());
+                    field.select_range(0..target.len(), window, cx);
+                });
+                this.link = Some(field);
+                cx.notify();
+            },
+        )
+        .detach();
+        cx.subscribe_in(&editor, window, |this, editor, _: &Changed, window, cx| {
             let text = editor.read(cx).text();
             if text != this.book.current().text() {
                 this.book.set_text(text.to_owned());
                 this.persist(cx);
+                this.sync_embeds(window, cx);
             }
         })
         .detach();
@@ -141,22 +154,21 @@ impl Session {
             });
         }
         let mut this = Self {
+            actions: notes::NoteActions::default(),
             storage,
             book,
             editor,
             search,
             field,
+            link: None,
             focus,
             list: ScrollHandle::new(),
-            page: ScrollHandle::new(),
             sidebar: true,
             compact_list: false,
-            view: View::Read,
+            view: View::Live,
             panel: Panel::Document,
             settings: Settings::default(),
             custom: EXAMPLE.into(),
-            blocks: vec![],
-            inline: None,
             embeds: HashMap::new(),
             failed_assets: HashMap::new(),
             save_error: None,
@@ -223,17 +235,14 @@ impl Session {
     }
 
     fn show_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.actions = notes::NoteActions::default();
         let note = self.book.current();
         self.editor
             .update(cx, |e, cx| e.open(note.text(), window, cx));
-        self.page.set_offset(Default::default());
         self.panel = Panel::Document;
         self.compact_list = false;
-        self.view = if note.text().is_empty() {
-            View::Live
-        } else {
-            View::Read
-        };
+        self.view = View::Live;
+        self.embeds.clear();
         self.display(window, cx);
     }
 
@@ -262,40 +271,39 @@ impl Session {
     }
 
     fn display(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.inline = None;
-        self.embeds.clear();
-        self.blocks.clear();
-        match self.view {
-            View::Read => {
-                self.focus.focus(window, cx);
-                self.blocks = markdown::parse(self.book.current().text());
-                for block in &self.blocks {
-                    let BlockKind::Embed(reference) = &block.kind else {
-                        continue;
-                    };
-                    let path = reference.source.clone();
-                    if self.embeds.contains_key(&path) {
-                        continue;
-                    }
-                    let Ok(data) = self.storage.read_asset(&path) else {
-                        continue;
-                    };
-                    let child = cx.new(|cx| BlockView::new(&reference.kind, &data, window, cx));
-                    self.embeds.insert(path.clone(), child.clone());
-                    cx.subscribe(&child, move |this, child, event: &BlockChanged, cx| {
-                        if this.embeds.get(&path) == Some(&child) {
-                            this.write_asset(&path, &event.0, cx);
-                        }
-                    })
-                    .detach();
-                }
-            }
-            View::Live | View::Source => self.editor.update(cx, |e, cx| {
-                e.set_live(self.view == View::Live, cx);
-                e.focus(window, cx);
-            }),
-        }
+        self.link = None;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_live(self.view == View::Live, cx);
+            editor.focus(window, cx);
+        });
+        self.sync_embeds(window, cx);
         cx.notify();
+    }
+
+    fn sync_embeds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let references = self.editor.read(cx).references();
+        self.embeds
+            .retain(|path, _| references.iter().any(|r| &r.source == path));
+        for reference in references {
+            let path = reference.source.clone();
+            if self.embeds.contains_key(&path) {
+                continue;
+            }
+            let Ok(data) = self.storage.read_asset(&path) else {
+                continue;
+            };
+            let child = cx.new(|cx| BlockView::new(&reference.kind, &data, window, cx));
+            self.embeds.insert(path.clone(), child.clone());
+            cx.subscribe(&child, move |this, child, event: &BlockChanged, cx| {
+                if this.embeds.get(&path) == Some(&child) {
+                    this.write_asset(&path, &event.0, cx);
+                }
+            })
+            .detach();
+        }
+
+        self.editor
+            .update(cx, |e, cx| e.set_views(self.embeds.clone(), cx));
     }
 
     fn change_view(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
@@ -307,14 +315,25 @@ impl Session {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.note_key(event, window, cx) {
+            return;
+        }
         let mods = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
+            "escape" if self.link.is_some() => self.close_link(false, window, cx),
+            "enter"
+                if self
+                    .link
+                    .as_ref()
+                    .is_some_and(|e| e.read(cx).focused(window)) =>
+            {
+                self.close_link(true, window, cx)
+            }
             "escape" if self.panel != Panel::Document => self.back(window, cx),
             "escape" if self.compact_list => {
                 self.compact_list = false;
                 cx.notify();
             }
-            "escape" if self.inline.is_some() => self.change_view(View::Read, window, cx),
             #[cfg(not(target_family = "wasm"))]
             "f11" => window.toggle_fullscreen(),
             "n" if mods.secondary(cx) => self.switch(None, window, cx),

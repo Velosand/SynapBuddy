@@ -1,5 +1,6 @@
 //! Shared GPUI input for notes and inline forms. UTF-16 at the platform boundary.
 mod commands;
+mod live;
 
 use crate::design::{Theme, theme, tr};
 pub use commands::Format;
@@ -16,6 +17,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 pub struct Changed;
 impl EventEmitter<Changed> for Editor {}
+pub struct RequestLink;
+impl EventEmitter<RequestLink> for Editor {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -38,6 +41,9 @@ pub struct Editor {
     mode: Mode,
     syntax: Option<Vec<Span>>,
     placeholder: String,
+    page: live::Page,
+    pending: Option<Format>,
+    resume_style: Option<Format>,
 }
 
 impl Editor {
@@ -57,6 +63,9 @@ impl Editor {
             mode: Mode::Plain,
             syntax: None,
             placeholder: String::new(),
+            page: Default::default(),
+            pending: None,
+            resume_style: None,
         }
     }
 
@@ -66,6 +75,11 @@ impl Editor {
 
     pub fn set_live(&mut self, live: bool, cx: &mut Context<Self>) {
         self.mode = if live { Mode::Live } else { Mode::Source };
+        self.project();
+        if live {
+            self.caret = self.page.snap(self.caret);
+            self.anchor = self.page.snap(self.anchor);
+        }
         self.layout = None;
         self.reveal = true;
         cx.notify();
@@ -94,7 +108,20 @@ impl Editor {
         if self.marked.is_some() {
             return;
         }
-        if let Some(change) = format_change(&self.text, self.selection(), command) {
+        let range = self.selection();
+        if self.mode == Mode::Live && !matches!(command, Format::Undo | Format::Redo) {
+            if command == Format::Link {
+                cx.emit(RequestLink);
+            } else if range.is_empty()
+                && matches!(command, Format::Bold | Format::Italic | Format::Code)
+            {
+                self.toggle_typing(command, window, cx);
+            } else if let Some(change) = self.page.format_selection(&self.text, range, command) {
+                self.apply(change, false, window, cx);
+            }
+            return;
+        }
+        if let Some(change) = format_change(&self.text, range, command) {
             self.apply(change, false, window, cx);
         } else {
             let mut cursor = (self.anchor, self.caret);
@@ -106,11 +133,6 @@ impl Editor {
                 self.changed(window, cx);
             }
         }
-    }
-
-    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus(window, cx);
-        self.replace_range(self.selection(), text, window, cx);
     }
 
     pub fn replace_range(
@@ -131,6 +153,7 @@ impl Editor {
 
     pub fn open(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.text = text.to_owned();
+        self.project();
         self.layout = None;
         self.marked = None;
         self.history = History::default();
@@ -149,6 +172,8 @@ impl Editor {
     }
 
     fn select(&mut self, to: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending = None;
+        self.resume_style = None;
         self.caret = to;
         if !extend {
             self.anchor = to;
@@ -159,6 +184,9 @@ impl Editor {
     }
 
     fn hit(&self, position: Point<Pixels>) -> usize {
+        if self.mode == Mode::Live {
+            return self.page.hit(position).unwrap_or(self.caret);
+        }
         let Some(layout) = &self.layout else {
             return self.caret;
         };
@@ -167,7 +195,7 @@ impl Editor {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked.is_some() {
+        if self.marked.is_some() || !self.focus.is_focused(window) {
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -175,6 +203,32 @@ impl Editor {
         let range = self.selection();
         if mods.secondary(cx) && !mods.alt {
             match key {
+                "home" | "end" => {
+                    let end = if key == "home" { 0 } else { self.text.len() };
+                    let to = if self.mode == Mode::Live && end == 0 {
+                        self.page.line(0).visible().start
+                    } else {
+                        end
+                    };
+                    self.select(to, mods.shift, window, cx);
+                }
+                "left" | "right" => {
+                    let back = key == "left";
+                    let to = if self.mode == Mode::Live {
+                        let line = self.page.line(self.caret);
+                        let at = line.display(self.caret);
+                        let next = word_step(&line.text, at, back);
+                        if next == at {
+                            let step = self.page.adjacent(self.caret, back);
+                            if back { step.start } else { step.end }
+                        } else {
+                            line.offset(next, back)
+                        }
+                    } else {
+                        word_step(&self.text, self.caret, back)
+                    };
+                    self.select(to, mods.shift, window, cx);
+                }
                 "z" if !mods.shift => self.format(Format::Undo, window, cx),
                 "z" | "y" => self.format(Format::Redo, window, cx),
                 "b" if self.mode != Mode::Plain => self.format(Format::Bold, window, cx),
@@ -194,7 +248,12 @@ impl Editor {
                     self.select_range(0..self.text.len(), window, cx);
                 }
                 "c" | "x" if !range.is_empty() => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(self.text[range].to_owned()));
+                    let copied = if self.mode == Mode::Live {
+                        self.page.selected_text(range.clone())
+                    } else {
+                        self.text[range].to_owned()
+                    };
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied));
                     if key == "x" {
                         self.replace_text_in_range(None, "", window, cx);
                     }
@@ -210,6 +269,10 @@ impl Editor {
             }
         } else if mods.alt || mods.control || mods.platform {
             return;
+        } else if self.mode == Mode::Live {
+            if !self.live_key(key, mods.shift, window, cx) {
+                return;
+            }
         } else {
             let previous = || {
                 self.text[..self.caret]
@@ -277,10 +340,98 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range
+        let mut range = range
             .map(|r| bytes(&self.text, r))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection());
+        if self.mode == Mode::Live && !mark && self.marked.is_none() {
+            if range.is_empty() && !text.is_empty() && self.page.line(range.start).embed.is_some() {
+                let at = self.page.line(range.start).source.end;
+                self.apply(
+                    Change::replace(at..at, format!("\n{text}")),
+                    false,
+                    window,
+                    cx,
+                );
+                return;
+            }
+            if range.is_empty()
+                && !text.is_empty()
+                && !text.contains(['\n', '\r'])
+                && let Some(cmd) = self.resume_style.take()
+            {
+                let marker = live::token(cmd);
+                let left = &self.text[..range.start];
+                let before = left.trim_end_matches([' ', '\t']);
+                if before.ends_with(marker) && !text.starts_with(char::is_whitespace) {
+                    let at = before.len() - marker.len();
+                    let insert = format!("{}{text}{marker}", &left[before.len()..]);
+                    let cursor = at + insert.len() - marker.len();
+                    self.apply(
+                        Change {
+                            range: at..range.start,
+                            insert,
+                            next: (cursor, cursor),
+                        },
+                        false,
+                        window,
+                        cx,
+                    );
+                    return;
+                }
+            }
+            if range.is_empty() && text.starts_with(char::is_whitespace) {
+                // A space before a closing delimiter would invalidate emphasis.
+                let line = self.page.line(range.start);
+                let at = line.display(range.start);
+                let outside = if at == line.text.len() {
+                    line.source.end
+                } else {
+                    line.offset(at, true)
+                };
+                if outside > range.start && line.spans.iter().any(|span| span.range.end == at) {
+                    let marker = &self.text[range.start..outside];
+                    if let Some(cmd) = [Format::Bold, Format::Italic, Format::Code]
+                        .into_iter()
+                        .find(|c| live::token(*c) == marker)
+                        && text == " "
+                    {
+                        self.apply(Change::replace(outside..outside, text), false, window, cx);
+                        self.resume_style = Some(cmd);
+                        cx.notify();
+                        return;
+                    }
+                    range = outside..outside;
+                }
+            }
+            if range.is_empty() && self.pending.is_some() && text == " " {
+                let pending = self.pending.take();
+                self.apply(Change::replace(range, text), false, window, cx);
+                self.pending = pending;
+                return;
+            }
+            if let Some(command) = self.pending.take()
+                && !text.is_empty()
+                && !text.contains(['\n', '\r'])
+            {
+                let token = live::token(command);
+                let end = range.start + token.len() + text.len();
+                self.apply(
+                    Change {
+                        range,
+                        insert: format!("{token}{text}{token}"),
+                        next: (end, end),
+                    },
+                    false,
+                    window,
+                    cx,
+                );
+                return;
+            }
+            if text.is_empty() {
+                range = self.page.cleanup(range);
+            }
+        }
         let start = range.start;
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let selection = selected
@@ -307,12 +458,27 @@ impl Editor {
     }
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project();
         self.syntax = None;
         self.layout = None;
         self.reveal = true;
         window.notify_text_input_changed(&self.focus);
         cx.emit(Changed);
         cx.notify();
+    }
+}
+
+fn word_step(text: &str, at: usize, back: bool) -> usize {
+    if back {
+        text[..at]
+            .unicode_word_indices()
+            .next_back()
+            .map_or(0, |(start, _)| start)
+    } else {
+        text[at..]
+            .unicode_word_indices()
+            .next()
+            .map_or(text.len(), |(start, word)| at + start + word.len())
     }
 }
 
@@ -412,8 +578,12 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let layout = self.layout.as_ref()?;
         let r = bytes(&self.text, range);
+        if self.mode == Mode::Live {
+            let (origin, height) = self.page.position(r.start)?;
+            return Some(Bounds::new(origin, size(px(1.), height)));
+        }
+        let layout = self.layout.as_ref()?;
         let start = layout.position_for_index(r.start)?;
         let end = layout.position_for_index(r.end)?;
         Some(Bounds::new(
@@ -503,11 +673,14 @@ fn overlay(runs: Vec<Run>, selection: Range<usize>, color: u32) -> Vec<Run> {
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.mode == Mode::Live {
+            return self.render_live(window, cx);
+        }
         let selection = self.selection();
         let t = theme(cx);
         let plain = self.mode == Mode::Plain;
-        let runs = if self.mode == Mode::Live {
+        let runs = if self.mode == Mode::Source {
             let syntax = self.syntax.get_or_insert_with(|| live_spans(&self.text));
             highlights(syntax, &t)
         } else {
@@ -639,6 +812,7 @@ impl Render for Editor {
                         .inset_0(),
                     ),
             )
+            .into_any_element()
     }
 }
 

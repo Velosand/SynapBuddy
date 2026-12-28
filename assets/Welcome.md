@@ -1,14 +1,13 @@
 # Welcome to SynapBuddy
 
-A place for your **notes, ideas and sketches**. This workspace stays on your device. Every edit saves locally.
+This notebook lives on your device. Your notes save as you type.
 
-## Make your first note
+## Write directly on the page
 
-Choose **New note** and use the first line as a title. In Live, select a word and try **bold**, *italic* or `inline code`. Source shows the underlying Markdown.
+Choose **New note** or click anywhere in this text. Select a few words and try **bold**, *italic* or `inline code`. Switch to **Source** to see the Markdown behind your note.
 
-## Bring an idea to life
+## Sketch a plan
 
-Add a **Table** to track tasks, a **Drawing** to sketch a plan or a **Canvas** to connect ideas. Switch to Read to interact with each one.
+Choose **Drawing** to sketch freehand or arrange shapes, arrows and labels. Try a **Table** for tasks or a **Canvas** for connected ideas.
 
-> [!TIP]
-> Click a paragraph to edit its Markdown. Open Settings to change the language, customize the theme or transfer notes between devices.
+> Right-click a note or open its three-dot menu to rename, duplicate or move it to Trash. You can restore it later.

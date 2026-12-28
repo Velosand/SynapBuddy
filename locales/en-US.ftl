@@ -50,6 +50,7 @@ bold = Bold
 italic = Italic
 heading = Heading
 bullet = List
+task = Checklist
 quote = Quote
 code = Code
 link = Link
