@@ -1,4 +1,5 @@
 //! One versioned workspace manifest, one Markdown file per note and independent JSON sidecars.
+mod cloud;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -13,7 +14,7 @@ use synapbuddy_core::{
 };
 use uuid::Uuid;
 
-const MANIFEST: &str = ".synap/workspace.json";
+pub const MANIFEST: &str = ".synap/workspace.json";
 const SETTINGS: &str = ".synap/settings.json";
 
 #[derive(Serialize, Deserialize)]
@@ -72,7 +73,7 @@ pub fn is_page_path(path: &str) -> bool {
 
 fn validate_embed_path(path: &str) -> Result<()> {
     ensure!(
-        valid_asset(path) && !is_page_path(path),
+        valid_asset(path) && !is_page_path(path) && !path.starts_with(".synap/"),
         "Unsupported embed path {path}"
     );
     Ok(())
@@ -81,7 +82,7 @@ fn validate_embed_path(path: &str) -> Result<()> {
 // Validate before consulting either backend. A portable workspace must be safe to
 // restore on Windows even when it came from a browser or another operating system.
 fn valid_asset(path: &str) -> bool {
-    if path == SETTINGS {
+    if path == SETTINGS || path == ".synap/connection.json" {
         return true;
     }
     let Some((dir, name)) = path.rsplit_once('/') else {
@@ -165,6 +166,7 @@ impl Storage {
 
     /// Replace the in-memory baselines only after the entire workspace validated.
     pub fn reload(&mut self) -> Result<Notebook> {
+        let _guard = self.backend.lock()?;
         let raw = self.required(MANIFEST)?;
         let manifest: Manifest =
             serde_json::from_str(&raw).context("Invalid workspace manifest")?;
@@ -224,6 +226,7 @@ impl Storage {
     }
 
     pub fn save(&mut self, book: &Notebook) -> Result<()> {
+        let _guard = self.backend.lock()?;
         let manifest_changed =
             self.active != Some(book.current().id()) || self.indexed_count != book.notes().len();
         if manifest_changed {
@@ -381,6 +384,7 @@ impl Storage {
 
     pub fn write_asset(&mut self, path: &str, data: &str) -> Result<()> {
         ensure!(valid_asset(path), "Unsupported asset path {path}");
+        let _guard = self.backend.lock()?;
         let previous = self.assets.borrow();
         self.verify(path, previous.get(path).map(String::as_str))?;
         self.backend
@@ -522,10 +526,25 @@ mod platform {
                 .truncate(false)
                 .read(true)
                 .write(true)
-                .open(dir.join("notebook.lock"))?;
+                .open(dir.join("desktop.lock"))?;
             lock.try_lock()
                 .context("Cannot lock notebook. Close other instances first.")?;
             Ok(Self { dir, _lock: lock })
+        }
+
+        pub fn cloud(&self, id: uuid::Uuid) -> Result<Self> {
+            Self::at(self.resolve(&format!(".synap/cloud/{id}"))?)
+        }
+
+        pub fn lock(&self) -> Result<File> {
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(self.resolve("notebook.lock")?)?;
+            file.try_lock().context("Notebook busy")?;
+            Ok(file)
         }
 
         pub fn location(&self) -> String {
@@ -594,25 +613,39 @@ mod platform {
     use anyhow::{Context, Result, anyhow, ensure};
 
     const PREFIX: &str = "synapbuddy.v2/";
-    pub struct Backend(web_sys::Storage);
+    pub struct Backend(web_sys::Storage, String);
 
     impl Backend {
+        pub fn lock(&self) -> Result<Option<()>> {
+            Ok(None)
+        }
+        pub fn cloud(&self, id: uuid::Uuid) -> Result<Self> {
+            Ok(Self(self.0.clone(), format!("{PREFIX}.synap/cloud/{id}/")))
+        }
         pub fn open() -> Result<Self> {
             let storage = web_sys::window()
                 .context("Missing browser window")?
                 .local_storage()
                 .map_err(|_| anyhow!("Browser blocked local storage"))?
                 .context("Local storage unavailable")?;
-            Ok(Self(storage))
+            Ok(Self(storage, PREFIX.into()))
         }
 
         pub fn location(&self) -> String {
-            web_sys::window()
-                .and_then(|w| w.location().origin().ok())
-                .unwrap_or_default()
+            format!(
+                "{} / {}",
+                web_sys::window()
+                    .and_then(|w| w.location().origin().ok())
+                    .unwrap_or_default(),
+                self.1
+            )
         }
 
         pub fn legacy(&self) -> Result<Option<String>> {
+            // The pre-v2 store belongs exclusively to the local workspace.
+            if self.1 != PREFIX {
+                return Ok(None);
+            }
             self.0
                 .get_item("synapbuddy.notebook")
                 .map_err(|_| anyhow!("Cannot access browser storage"))
@@ -620,14 +653,14 @@ mod platform {
 
         pub fn read(&self, path: &str) -> Result<Option<String>> {
             self.0
-                .get_item(&format!("{PREFIX}{path}"))
+                .get_item(&format!("{}{path}", self.1))
                 .map_err(|_| anyhow!("Cannot access browser storage"))
         }
 
         pub fn write(&self, path: &str, data: &str, replace: bool) -> Result<()> {
             ensure!(replace || self.read(path)?.is_none(), "File already exists");
             self.0
-                .set_item(&format!("{PREFIX}{path}"), data)
+                .set_item(&format!("{}{path}", self.1), data)
                 .map_err(|_| anyhow!("Browser storage full or blocked"))
         }
     }
