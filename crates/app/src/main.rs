@@ -1,6 +1,7 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod design;
 mod editor;
 mod storage;
 mod workspace;
@@ -36,7 +37,14 @@ fn start(app: Application) {
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1040.), px(700.)), cx);
+        design::install(
+            cx,
+            &Default::default(),
+            cx.window_appearance(),
+            design::EXAMPLE,
+        )
+        .expect("bundled design");
+        let bounds = Bounds::centered(None, size(px(1160.), px(780.)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

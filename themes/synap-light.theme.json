@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "Synap Light",
+  "colors": {
+    "background": "#FFFFFF", "surface": "#F6F6FA", "raised": "#FFFFFF",
+    "hover": "#ECECF4", "text": "#282735", "muted": "#67657A",
+    "accent": "#6244C7", "onAccent": "#FFFFFF", "border": "#E5E4ED",
+    "selected": "#EAE5FC", "selection": "#DBD1FC",
+    "danger": "#BA3849", "success": "#228164"
+  },
+  "typography": {
+    "interfaceFont": "IBM Plex Sans", "editorFont": "IBM Plex Sans",
+    "interfaceSize": 14, "editorSize": 17, "lineHeight": 1.65
+  },
+  "layout": {
+    "sidebarWidth": 246, "editorMaxWidth": 780, "borderRadius": 7, "spacingScale": 1
+  }
+}

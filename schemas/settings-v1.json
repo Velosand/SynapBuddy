@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SynapBuddy preferences",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "appearance": {
+      "enum": [
+        "system",
+        "light",
+        "dark",
+        "custom"
+      ]
+    },
+    "language": {
+      "enum": [
+        "en-US",
+        "pl-PL"
+      ]
+    }
+  }
+}

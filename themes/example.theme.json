@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Evergreen",
+  "extends": "synap-dark",
+  "colors": {
+    "background": "#14201E",
+    "surface": "#101A19",
+    "raised": "#1B2B28",
+    "border": "#2A413D",
+    "accent": "#7DDEB0",
+    "onAccent": "#122821",
+    "hover": "#283E38",
+    "selected": "#274A40",
+    "selection": "#345D53",
+    "text": "#E6F3ED",
+    "muted": "#A0BCB1"
+  },
+  "typography": { "editorSize": 18 },
+  "layout": { "borderRadius": 10 }
+}

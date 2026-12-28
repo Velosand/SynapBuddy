@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SynapBuddy theme",
+  "required": [
+    "name",
+    "version"
+  ],
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "version": {
+      "const": 1
+    },
+    "extends": {
+      "enum": [
+        "system",
+        "synap-light",
+        "synap-dark"
+      ]
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "surface": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "raised": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "hover": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "muted": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "onAccent": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "border": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "selected": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "selection": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "danger": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "success": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interfaceSize": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 20
+        },
+        "editorSize": {
+          "type": "number",
+          "minimum": 12,
+          "maximum": 36
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 1.15,
+          "maximum": 2.4
+        },
+        "interfaceFont": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 100
+        },
+        "editorFont": {
+          "type": "string",
+          "pattern": "\\S",
+          "maxLength": 100
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "borderRadius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "spacingScale": {
+          "type": "number",
+          "minimum": 0.6,
+          "maximum": 1.6
+        },
+        "sidebarWidth": {
+          "type": "number",
+          "minimum": 200,
+          "maximum": 420
+        },
+        "editorMaxWidth": {
+          "type": "number",
+          "minimum": 400,
+          "maximum": 1800
+        }
+      }
+    }
+  }
+}
