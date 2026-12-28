@@ -2,7 +2,7 @@
 
 Open a cloud note's discussion panel and choose **Attach file**. Select one nonempty file up to 16 MiB and keep the note open until the upload completes. The app appends a Markdown link at the end of the document. Open the same panel to download a linked file. Desktop prompts for a new file location and refuses to overwrite an existing file. Browser downloads use the browser's download manager and settings. SynapBuddy never opens a downloaded file automatically.
 
-An attachment is accessible to members of its cloud workspace. Both transfers require an online session. The following link references a text file containing the three bytes bc.
+An attachment is accessible to members of its cloud workspace. Both transfers require an online session. The following link references a text file containing the three bytes `abc`.
 
 ~~~md
 [example.txt](synap-asset:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad)
