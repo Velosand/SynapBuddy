@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SynapBuddy workspace manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "active", "notes"],
+  "properties": {
+    "version": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "active": {
+      "$ref": "#/$defs/id",
+      "description": "Must occur in notes."
+    },
+    "notes": {
+      "type": "array",
+      "description": "Document UUIDs, oldest first. Each ID identifies Notes/<uuid>.md.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "not": { "const": "00000000-0000-0000-0000-000000000000" }
+    }
+  }
+}

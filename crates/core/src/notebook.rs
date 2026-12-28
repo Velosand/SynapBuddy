@@ -27,6 +27,9 @@ pub struct Note {
 }
 
 impl Note {
+    /// Highest integer that is exactly interoperable with JavaScript tooling.
+    pub const MAX_REVISION: u64 = 9_007_199_254_740_991;
+
     fn new(text: String) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -81,8 +84,7 @@ impl Note {
                     .trim()
                     .parse::<u64>()
                     .map_err(|_| NotebookError::Metadata("revision"))?;
-                if revision.replace(value).is_some() || value == 0 || value > 9_007_199_254_740_991
-                {
+                if revision.replace(value).is_some() || value == 0 || value > Self::MAX_REVISION {
                     return Err(NotebookError::Metadata("revision"));
                 }
             }

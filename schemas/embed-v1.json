@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SynapBuddy Markdown embed reference v1",
+  "type": "object",
+  "required": ["id", "source"],
+  "properties": {
+    "version": { "const": 1, "default": 1 },
+    "id": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Stable, nonblank identifier for this occurrence. Generate a UUID for new embeds."
+    },
+    "source": {
+      "type": "string",
+      "description": "Workspace-relative file name matching the enclosing synap: fence. Stem is at most 160 UTF-8 bytes. Exclude Windows device names.",
+      "oneOf": [
+        { "pattern": "^data/(?:[A-Za-z0-9_-]|[^\\u0000-\\u007F]){1,160}\\.table\\.json$" },
+        { "pattern": "^drawings/(?:[A-Za-z0-9_-]|[^\\u0000-\\u007F]){1,160}\\.drawing\\.json$" },
+        { "pattern": "^canvases/(?:[A-Za-z0-9_-]|[^\\u0000-\\u007F]){1,160}\\.canvas\\.json$" }
+      ]
+    }
+  },
+  "examples": [
+    { "version": 1, "id": "ccaf5004-dde9-4c7f-9f7d-04b4da9ee371", "source": "data/tasks.table.json" },
+    { "version": 1, "id": "8e677b94-caad-4644-ad23-1416285d31ce", "source": "drawings/map.drawing.json" },
+    { "version": 1, "id": "014e4a7c-5233-45a6-bc13-701694c47530", "source": "canvases/story.canvas.json" }
+  ]
+}

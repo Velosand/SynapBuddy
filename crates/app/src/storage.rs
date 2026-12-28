@@ -1,43 +1,333 @@
-use anyhow::{Result, ensure};
-use synapbuddy_core::Notebook;
+//! One versioned workspace manifest, one Markdown file per note and independent JSON sidecars.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
+    io::{Error, ErrorKind},
+};
+use synapbuddy_core::{
+    Note, Notebook,
+    markdown::{BlockKind, parse, valid_asset_stem},
+    rich::Asset,
+};
+use uuid::Uuid;
 
-const WELCOME: &str = "Welcome to SynapBuddy\n\nThis notebook lives on this device. You can start writing here or create a new note.\n\nThe first line becomes the note title. Your changes save automatically.";
+const MANIFEST: &str = ".synap/workspace.json";
+const SETTINGS: &str = ".synap/settings.json";
 
-/// Tracks the last snapshot so stale sessions refuse to overwrite newer edits.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    id: Uuid,
+    active: Uuid,
+    notes: Vec<Uuid>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bundle {
+    version: u32,
+    active: Uuid,
+    documents: Vec<String>,
+    assets: BTreeMap<String, String>,
+}
+
+struct StoredNote {
+    revision: u64,
+    raw: String,
+}
+
 pub struct Storage {
     backend: platform::Backend,
-    previous: Option<String>,
+    manifest: Option<String>,
+    active: Option<Uuid>,
+    indexed_count: usize,
+    stored: HashMap<Uuid, StoredNote>,
+    assets: RefCell<HashMap<String, String>>,
+}
+
+fn path_for(id: Uuid) -> String {
+    format!("Notes/{id}.md")
+}
+
+// Validate before consulting either backend. A portable workspace must be safe to
+// restore on Windows even when it came from a browser or another operating system.
+fn valid_asset(path: &str) -> bool {
+    if path == SETTINGS {
+        return true;
+    }
+    let Some((dir, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let suffix = match dir {
+        "data" => ".table.json",
+        "drawings" => ".drawing.json",
+        "canvases" => ".canvas.json",
+        ".synap/themes" => ".theme.json",
+        _ => return false,
+    };
+    name.strip_suffix(suffix).is_some_and(valid_asset_stem)
+}
+
+fn validate_references(notes: &[Note], assets: &BTreeMap<String, String>) -> Result<()> {
+    let mut referenced = HashSet::new();
+    for note in notes {
+        for block in parse(note.text()) {
+            if let BlockKind::Embed(embed) = block.kind {
+                let path = &embed.source;
+                ensure!(valid_asset(path), "Unsupported asset path {path}");
+                let data = assets
+                    .get(path)
+                    .with_context(|| format!("Missing asset {path}"))?;
+                ensure!(
+                    Asset::decode(&embed.kind, data).is_some(),
+                    "Invalid asset {path}"
+                );
+                referenced.insert(path.to_lowercase());
+            }
+        }
+    }
+    ensure!(
+        referenced.len() == assets.len(),
+        "Unexpected or ambiguous assets"
+    );
+    Ok(())
 }
 
 impl Storage {
-    pub fn open() -> Result<(Self, Notebook)> {
-        Self::load(platform::Backend::open()?)
+    pub fn open(welcome: &str) -> Result<(Self, Notebook)> {
+        Self::load(platform::Backend::open()?, welcome)
     }
 
-    fn load(backend: platform::Backend) -> Result<(Self, Notebook)> {
-        let previous = backend.read()?;
-        let notebook = match &previous {
-            Some(data) => Notebook::decode(data)?,
-            None => Notebook::new(WELCOME.into()),
+    fn load(backend: platform::Backend, welcome: &str) -> Result<(Self, Notebook)> {
+        let mut storage = Self {
+            backend,
+            manifest: None,
+            active: None,
+            indexed_count: 0,
+            stored: HashMap::new(),
+            assets: RefCell::default(),
         };
-        Ok((Self { backend, previous }, notebook))
+        let book = if storage.backend.read(MANIFEST)?.is_some() {
+            storage.reload()?
+        } else {
+            // Keep the original snapshot as a backup. Publish the new manifest last.
+            let book = match storage.backend.legacy()? {
+                Some(raw) => Notebook::migrate_legacy(&raw)?,
+                None => Notebook::new(welcome.into()),
+            };
+            storage.save(&book)?;
+            book
+        };
+        Ok((storage, book))
+    }
+
+    pub fn location(&self) -> String {
+        self.backend.location()
+    }
+
+    /// Replace the in-memory baselines only after the entire workspace validated.
+    pub fn reload(&mut self) -> Result<Notebook> {
+        let raw = self.required(MANIFEST)?;
+        let manifest: Manifest =
+            serde_json::from_str(&raw).context("Invalid workspace manifest")?;
+        ensure!(manifest.version == 1, "Unsupported workspace version");
+        let mut stored = HashMap::new();
+        let mut notes = Vec::new();
+        for id in manifest.notes {
+            let path = path_for(id);
+            let source = self.required(&path)?;
+            let note = Note::from_markdown(&source, Some(id))
+                .with_context(|| format!("Invalid document {path}"))?;
+            stored.insert(
+                id,
+                StoredNote {
+                    revision: note.revision(),
+                    raw: source,
+                },
+            );
+            notes.push(note);
+        }
+        let book = Notebook::from_notes(manifest.id, notes, manifest.active)?;
+        self.manifest = Some(raw);
+        self.active = Some(manifest.active);
+        self.indexed_count = book.notes().len();
+        self.stored = stored;
+        self.assets.get_mut().clear();
+        Ok(book)
+    }
+
+    fn required(&self, path: &str) -> Result<String> {
+        self.backend
+            .read(path)?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, path.to_owned()).into())
+    }
+
+    pub fn is_missing(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<Error>()
+            .is_some_and(|e| e.kind() == ErrorKind::NotFound)
+    }
+
+    fn verify(&self, path: &str, expected: Option<&str>) -> Result<()> {
+        ensure!(
+            self.backend.read(path)?.as_deref() == expected,
+            "{path} changed elsewhere. Copy unsaved edits before reloading."
+        );
+        Ok(())
     }
 
     pub fn save(&mut self, book: &Notebook) -> Result<()> {
-        let next = book.encode()?;
-        ensure!(
-            self.backend.read()? == self.previous,
-            "Notebook changed elsewhere. Copy your edits before reopening."
-        );
-        self.backend.write(&next)?;
-        self.previous = Some(next);
+        let manifest_changed =
+            self.active != Some(book.current().id()) || self.indexed_count != book.notes().len();
+        if manifest_changed {
+            self.verify(MANIFEST, self.manifest.as_deref())?;
+        }
+        for note in book.notes() {
+            let previous = self.stored.get(&note.id());
+            if previous.is_some_and(|old| old.revision == note.revision()) {
+                continue;
+            }
+            ensure!(
+                note.revision() <= Note::MAX_REVISION,
+                "Document revision exhausted"
+            );
+            let path = path_for(note.id());
+            let raw = note.markdown();
+            self.verify(&path, previous.map(|old| old.raw.as_str()))?;
+            self.backend.write(&path, &raw, previous.is_some())?;
+            self.stored.insert(
+                note.id(),
+                StoredNote {
+                    revision: note.revision(),
+                    raw,
+                },
+            );
+        }
+        if manifest_changed {
+            let manifest = Manifest {
+                version: 1,
+                id: book.id(),
+                active: book.current().id(),
+                notes: book.notes().iter().map(Note::id).collect(),
+            };
+            let raw = serde_json::to_string_pretty(&manifest)? + "\n";
+            self.verify(MANIFEST, self.manifest.as_deref())?;
+            self.backend
+                .write(MANIFEST, &raw, self.manifest.is_some())?;
+            self.manifest = Some(raw);
+            self.active = Some(manifest.active);
+            self.indexed_count = manifest.notes.len();
+        }
+        Ok(())
+    }
+
+    pub fn read_asset(&self, path: &str) -> Result<String> {
+        ensure!(valid_asset(path), "Unsupported asset path {path}");
+        let raw = self.required(path)?;
+        self.assets
+            .borrow_mut()
+            .insert(path.to_owned(), raw.clone());
+        Ok(raw)
+    }
+
+    pub fn write_asset(&mut self, path: &str, data: &str) -> Result<()> {
+        ensure!(valid_asset(path), "Unsupported asset path {path}");
+        let previous = self.assets.borrow();
+        self.verify(path, previous.get(path).map(String::as_str))?;
+        self.backend
+            .write(path, data, previous.contains_key(path))?;
+        drop(previous);
+        self.assets
+            .get_mut()
+            .insert(path.to_owned(), data.to_owned());
+        Ok(())
+    }
+
+    /// Portable, text-only transfer. Include referenced components, never settings.
+    pub fn export(&self, book: &Notebook) -> Result<String> {
+        let mut assets = BTreeMap::new();
+        for note in book.notes() {
+            for block in parse(note.text()) {
+                if let BlockKind::Embed(embed) = block.kind {
+                    ensure!(valid_asset(&embed.source), "Unsupported asset path");
+                    let raw = self.required(&embed.source)?;
+                    assets.insert(embed.source, raw);
+                }
+            }
+        }
+        validate_references(book.notes(), &assets)?;
+        let bundle = Bundle {
+            version: 1,
+            active: book.current().id(),
+            documents: book.notes().iter().map(Note::markdown).collect(),
+            assets,
+        };
+        Ok(serde_json::to_string_pretty(&bundle)?)
+    }
+
+    /// Validate every reference and conflict before writing, then add only missing files.
+    pub fn import(&mut self, book: &mut Notebook, source: &str) -> Result<()> {
+        let bundle: Bundle = serde_json::from_str(source).context("Invalid workspace bundle")?;
+        ensure!(bundle.version == 1, "Unsupported workspace bundle");
+        let mut notes = book.notes().to_vec();
+        let mut incoming = Vec::new();
+        let mut recovered = HashMap::new();
+        let mut seen = HashSet::new();
+        for raw in bundle.documents {
+            let note = Note::from_markdown(&raw, None)?;
+            let id = note.id();
+            ensure!(
+                seen.insert(id) && note.markdown() == raw,
+                "Missing, noncanonical or duplicate document metadata"
+            );
+            if let Some(existing) = book.notes().iter().find(|n| n.id() == id) {
+                ensure!(existing.markdown() == raw, "Document {id} differs locally");
+                if let Some(stored) = self.stored.get(&id) {
+                    self.verify(&path_for(id), Some(&stored.raw))?;
+                }
+            } else {
+                // A previous interrupted import may have written this file before the manifest.
+                if let Some(previous) = self.backend.read(&path_for(id))? {
+                    ensure!(previous == raw, "Document {id} already exists");
+                    recovered.insert(
+                        id,
+                        StoredNote {
+                            revision: note.revision(),
+                            raw,
+                        },
+                    );
+                }
+                notes.push(note.clone());
+            }
+            incoming.push(note);
+        }
+        ensure!(seen.contains(&bundle.active), "Invalid bundle selection");
+        validate_references(&incoming, &bundle.assets)?;
+        let merged = Notebook::from_notes(book.id(), notes, bundle.active)?;
+        self.verify(MANIFEST, self.manifest.as_deref())?;
+        let mut missing = Vec::new();
+        for (path, raw) in &bundle.assets {
+            match self.backend.read(path)? {
+                Some(existing) => ensure!(existing == *raw, "Asset {path} differs locally"),
+                None => missing.push((path, raw)),
+            }
+        }
+        for (path, raw) in missing {
+            self.write_asset(path, raw)?;
+        }
+        self.stored.extend(recovered);
+        self.save(&merged)?;
+        *book = merged;
         Ok(())
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
 mod platform {
-    use anyhow::{Context, Result};
+    use anyhow::{Context, Result, ensure};
     use directories::ProjectDirs;
     use std::{
         fs::{self, File},
@@ -65,6 +355,7 @@ mod platform {
 
         pub(super) fn at(dir: PathBuf) -> Result<Self> {
             fs::create_dir_all(&dir)?;
+            let dir = dir.canonicalize()?;
             let lock = File::options()
                 .create(true)
                 .truncate(false)
@@ -76,19 +367,62 @@ mod platform {
             Ok(Self { dir, _lock: lock })
         }
 
-        pub fn read(&self) -> Result<Option<String>> {
-            match fs::read_to_string(self.dir.join("notebook.json")) {
+        pub fn location(&self) -> String {
+            self.dir
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .to_string()
+        }
+
+        // All relative paths are application constants, generated UUID paths, or
+        // allowlisted asset names. Reject symlinks and junctions in every component.
+        fn resolve(&self, path: &str) -> Result<PathBuf> {
+            let mut current = self.dir.clone();
+            for component in path.split('/') {
+                current.push(component);
+                match fs::symlink_metadata(&current) {
+                    Ok(meta) => {
+                        #[cfg(windows)]
+                        let linked = {
+                            use std::os::windows::fs::MetadataExt;
+                            meta.file_attributes() & 0x400 != 0
+                        };
+                        #[cfg(not(windows))]
+                        let linked = meta.is_symlink();
+                        ensure!(!linked, "Linked paths are unsupported in the workspace");
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            Ok(current)
+        }
+
+        pub fn legacy(&self) -> Result<Option<String>> {
+            self.read("notebook.json")
+        }
+
+        pub fn read(&self, path: &str) -> Result<Option<String>> {
+            match fs::read_to_string(self.resolve(path)?) {
                 Ok(data) => Ok(Some(data)),
-                Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.into()),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
             }
         }
 
-        pub fn write(&self, data: &str) -> Result<()> {
-            let mut temp = NamedTempFile::new_in(&self.dir)?;
+        pub fn write(&self, path: &str, data: &str, replace: bool) -> Result<()> {
+            let dest = self.resolve(path)?;
+            let dir = dest.parent().context("Missing workspace directory")?;
+            fs::create_dir_all(dir)?;
+            let mut temp = NamedTempFile::new_in(dir)?;
             temp.write_all(data.as_bytes())?;
             temp.as_file().sync_all()?;
-            temp.persist(self.dir.join("notebook.json"))?;
+            if replace {
+                temp.persist(dest)?;
+            } else {
+                temp.persist_noclobber(dest)?;
+            }
             Ok(())
         }
     }
@@ -96,9 +430,9 @@ mod platform {
 
 #[cfg(target_family = "wasm")]
 mod platform {
-    use anyhow::{Context, Result, anyhow};
+    use anyhow::{Context, Result, anyhow, ensure};
 
-    const KEY: &str = "synapbuddy.notebook";
+    const PREFIX: &str = "synapbuddy.v2/";
     pub struct Backend(web_sys::Storage);
 
     impl Backend {
@@ -111,15 +445,28 @@ mod platform {
             Ok(Self(storage))
         }
 
-        pub fn read(&self) -> Result<Option<String>> {
+        pub fn location(&self) -> String {
+            web_sys::window()
+                .and_then(|w| w.location().origin().ok())
+                .unwrap_or_default()
+        }
+
+        pub fn legacy(&self) -> Result<Option<String>> {
             self.0
-                .get_item(KEY)
+                .get_item("synapbuddy.notebook")
                 .map_err(|_| anyhow!("Cannot access browser storage"))
         }
 
-        pub fn write(&self, data: &str) -> Result<()> {
+        pub fn read(&self, path: &str) -> Result<Option<String>> {
             self.0
-                .set_item(KEY, data)
+                .get_item(&format!("{PREFIX}{path}"))
+                .map_err(|_| anyhow!("Cannot access browser storage"))
+        }
+
+        pub fn write(&self, path: &str, data: &str, replace: bool) -> Result<()> {
+            ensure!(replace || self.read(path)?.is_none(), "File already exists");
+            self.0
+                .set_item(&format!("{PREFIX}{path}"), data)
                 .map_err(|_| anyhow!("Browser storage full or blocked"))
         }
     }
@@ -129,33 +476,141 @@ mod platform {
 mod tests {
     use super::*;
     use std::fs;
+    use synapbuddy_core::rich::Body;
+    use tempfile::TempDir;
+
+    fn open(dir: &TempDir) -> Result<(Storage, Notebook)> {
+        Storage::load(platform::Backend::at(dir.path().into())?, "# Welcome")
+    }
 
     #[test]
-    fn exclusive_access_and_reopen() -> Result<()> {
+    fn exclusive_access_separate_files_and_reload() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let open = || Storage::load(platform::Backend::at(dir.path().into())?);
-        let (mut store, mut book) = open()?;
-        assert!(open().is_err());
+        let (mut storage, mut book) = open(&dir)?;
+        assert!(open(&dir).is_err());
+        let first = dir.path().join(path_for(book.current().id()));
+        let raw = fs::read_to_string(&first)?;
+        assert!(raw.ends_with("---\n# Welcome"));
         book.create()?;
-        store.save(&book)?;
-        book.set_text("Local 📝".into());
-        store.save(&book)?;
-        drop(store);
-        assert_eq!(open()?.1.current().text(), "Local 📝");
+        storage.save(&book)?;
+        let second = dir.path().join(path_for(book.current().id()));
+        let manifest = fs::read_to_string(dir.path().join(MANIFEST))?;
+        fs::write(&first, raw.replace("Welcome", "External"))?;
+        book.set_text("## Local 📝".into());
+        storage.save(&book)?;
+        assert_eq!(fs::read_to_string(dir.path().join(MANIFEST))?, manifest);
+        let fresh = storage.reload()?;
+        assert_eq!(fresh.notes()[0].title(), "External");
+        assert_eq!(fresh.current().title(), "Local 📝");
+        assert_eq!(fresh.current().revision(), 2);
+        fs::write(second, "# External edit")?;
+        book.set_text("# Stale".into());
+        assert!(storage.save(&book).is_err());
+        drop(storage);
+        let (_, fresh) = open(&dir)?;
+        assert_eq!(fresh.current().title(), "External edit");
+        assert_eq!(fresh.current().id(), book.current().id());
         Ok(())
     }
 
     #[test]
-    fn invalid_or_externally_changed_data_is_preserved() -> Result<()> {
+    fn stale_manifest_and_incompatible_files_fail_closed() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let open = || Storage::load(platform::Backend::at(dir.path().into())?);
-        let (mut store, book) = open()?;
-        let path = dir.path().join("notebook.json");
-        fs::write(&path, "broken")?;
-        assert!(store.save(&book).is_err());
-        drop(store);
-        assert!(open().is_err());
-        assert_eq!(fs::read_to_string(path)?, "broken");
+        let (mut storage, mut book) = open(&dir)?;
+        let manifest = dir.path().join(MANIFEST);
+        fs::write(&manifest, "broken")?;
+        book.create()?;
+        assert!(storage.save(&book).is_err());
+        assert!(storage.reload().is_err());
+        assert!(!dir.path().join(path_for(book.current().id())).exists());
+        drop(storage);
+        assert!(open(&dir).is_err());
+        assert_eq!(fs::read_to_string(manifest)?, "broken");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_migration_keeps_original_and_restores_selection() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let legacy = dir.path().join("notebook.json");
+        fs::write(&legacy, "broken")?;
+        assert!(open(&dir).is_err());
+        assert!(!dir.path().join(MANIFEST).exists());
+        let original = r#"{"format":1,"active":3,"notes":[{"id":1,"text":"First"},{"id":3,"text":"---\nid: external\n---\nLast"}]}"#;
+        fs::write(&legacy, original)?;
+        let (_, book) = open(&dir)?;
+        assert_eq!(book.notes().len(), 2);
+        assert_eq!(book.current().text(), "---\nid: external\n---\nLast");
+        let (_, fresh) = open(&dir)?;
+        assert_eq!(fresh.current().text(), book.current().text());
+        assert_eq!(fresh.current().id(), book.current().id());
+        assert_eq!(fs::read_to_string(legacy)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn sidecars_validate_paths_and_protect_external_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut storage, _) = open(&dir)?;
+        assert!(Storage::is_missing(
+            &storage.read_asset(SETTINGS).unwrap_err()
+        ));
+        for path in [
+            "../bad.table.json",
+            "data/../../bad.table.json",
+            "data/NUL.table.json",
+            "data/CON:foo.table.json",
+            "data/a\\b.table.json",
+            "Notes/secret.md",
+            "data/a.canvas.json",
+        ] {
+            assert!(storage.read_asset(path).is_err());
+            assert!(storage.write_asset(path, "bad").is_err());
+        }
+        let path = ".synap/themes/custom.theme.json";
+        storage.write_asset(path, "first")?;
+        assert_eq!(storage.read_asset(path)?, "first");
+        fs::write(dir.path().join(path), "outside")?;
+        assert!(storage.write_asset(path, "stale").is_err());
+        assert_eq!(storage.read_asset(path)?, "outside");
+        storage.write_asset(path, "next")?;
+        Ok(())
+    }
+
+    #[test]
+    fn bundle_moves_markdown_and_references_without_overwrite() -> Result<()> {
+        let src = tempfile::tempdir()?;
+        let dest = tempfile::tempdir()?;
+        let (mut store, mut source) = open(&src)?;
+        let (mut destination, mut book) = open(&dest)?;
+        let path = "drawings/sketch.drawing.json";
+        let drawing = Asset::new(Body::Drawing { strokes: vec![] }).encode();
+        source.set_text(format!(
+            "# Design\n~~~synap:drawing\n{{\"id\":\"a\",\"source\":\"{path}\"}}\n~~~"
+        ));
+        store.write_asset(path, &drawing)?;
+        store.write_asset(SETTINGS, "do-not-export")?;
+        store.save(&source)?;
+        let bundle = store.export(&source)?;
+        assert!(!bundle.contains("do-not-export"));
+        let mut tampered: Bundle = serde_json::from_str(&bundle)?;
+        tampered.assets.insert(SETTINGS.into(), "bad".into());
+        assert!(
+            destination
+                .import(&mut book, &serde_json::to_string(&tampered)?)
+                .is_err()
+        );
+        assert_eq!(book.notes().len(), 1);
+        assert!(!dest.path().join(path).exists());
+        destination.import(&mut book, &bundle)?;
+        destination.import(&mut book, &bundle)?;
+        assert_eq!(book.notes().len(), 2);
+        assert_eq!(book.current().id(), source.current().id());
+        assert_eq!(destination.read_asset(path)?, drawing);
+        book.set_text("Local edit".into());
+        destination.save(&book)?;
+        assert!(destination.import(&mut book, &bundle).is_err());
+        assert_eq!(destination.reload()?.current().text(), "Local edit");
         Ok(())
     }
 }
