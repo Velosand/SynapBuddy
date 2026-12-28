@@ -1,28 +1,34 @@
-# SynapBuddy architecture
+# Client architecture
 
-## What runs today
+## Dependency direction
 
-- [synapbuddy-core](../crates/core/src/lib.rs) owns note identity, text, naming, selection and the versioned snapshot format. It has no GPUI, filesystem, browser or account dependencies.
-- [synapbuddy](../crates/app/src/main.rs) starts native GPUI or its single-threaded WebAssembly backend. [Workspace](../crates/app/src/workspace.rs) connects the note list, [plain-text input](../crates/app/src/editor.rs) and save status to the model.
-- [Storage](../crates/app/src/storage.rs) handles persistence. Only this module needs to know where a notebook lives. [The browser shell](../web/index.html) loads the compiled app and contains no note logic.
+The two Cargo packages keep the platform-specific boundary small. Add a new crate when a module has independent consumers, platform constraints or a meaningful dependency boundary.
 
-Each edit or selection change saves the entire version 1 JSON snapshot synchronously. A missing snapshot loads the starter note. Invalid snapshots and unknown fields fail closed. Desktop holds an advisory lock and replaces the file through a temporary file in the same directory. The web build uses localStorage. Both check for changes since the last read. This check cannot serialize concurrent edits from two browser tabs. If a save fails, the current edits stay in memory and the status bar reports the error. Copy unsaved text before closing.
+| Owner | Responsibilities |
+| --- | --- |
+| [Core notebook](../crates/core/src/notebook.rs) | Workspace and note UUIDs, revisions, metadata, ordering, selection, migration |
+| [Markdown](../crates/core/src/markdown.rs) | Pulldown-cmark events, original byte ranges, display spans and extension references |
+| [Rich data](../crates/core/src/rich.rs) | Versioned inert JSON objects, typed cells, strokes, connected cards, validation |
+| [Storage](../crates/app/src/storage.rs) | Local files or browser storage, stale detection, import, export |
+| [Design](../crates/app/src/design.rs) | Semantic theme, Fluent messages, controls and icons |
+| [Application shell](../crates/app/src/workspace.rs) | Window lifecycle, navigation, settings, save feedback and editor coordination |
+| [Editor](../crates/app/src/editor.rs) | Text input, Unicode selection, formatting, undo/redo and live styles |
+| [Block views](../crates/app/src/blocks.rs) | Interaction, component history and sidecar updates |
 
-The snapshot is a small-notebook starting point. It is plain text, has no history or encryption, and is subject to browser quotas. It is separate from any future network format. The browser build needs the static assets available on load. There is no service worker yet.
+The shared core is independent of GPUI and storage APIs. The application uses one resizable native window or one GPUI browser canvas. The [web shell](../web/index.html) loads Wasm and the platform creates the canvas. No user note data goes through the static server.
+
+## Editing and persistence
+
+The Markdown body is canonical. Live and Source edit one buffer. Read projects it into styled blocks. Clicking a paragraph opens a focused editor that replaces just that byte range in the main buffer. Later ranges move with the byte delta, then the projection is parsed again when the block closes. Ordinary markup and unknown extension source elsewhere survive local edits.
+
+An editor change updates the model and revision, then storage checks the prior file contents and saves the changed document. Rich components emit a separate JSON update. A drag is one gesture. A sidecar edit leaves its Markdown reference intact. The first instance of a repeated asset in a page is interactive and later references display its path. New assets are written before their references. Removing a reference keeps the asset for other documents.
+
+The manifest tracks membership and the active note. Import validates IDs, sidecars and references before adding documents. The manifest is written last. Current storage uses synchronous I/O and loads all documents into memory. See [persistence and recovery](workspace.md) for constraints. Future indexing and background writes must preserve external edits and report errors before treating changes as durable.
 
 ## Public and private ownership
 
-Keep both local clients, the editor, local formats, import/export and any client-side service integration in this MIT repository. A public clone must always build and run independently. Keep the Cargo workspace, CI and lockfile self-contained.
+Keep both local clients, the editor, local formats, schemas, import/export and future client integrations in this MIT repository. It must build from an independent clone. Keep the Cargo workspace, tooling and lockfile self-contained.
 
-Use an independent private repository for the optional service. That repository owns authentication, subscription enforcement, membership and workspace permissions, durable cloud storage, synchronization, migrations and deployment. Use separate Git remotes, CI credentials and release jobs. Nothing shipped to the browser or desktop can be treated as secret. Do not put server code behind a Cargo feature in this repository.
+Use an independent private repository for accounts, hosted storage, authorization, subscriptions, workspace membership, synchronization, migrations and deployment. Use separate Git histories, credentials and release processes. Never ship service secrets to a client. Publish future API contracts and fixtures with the client. Private service tests should consume released contracts. Local file revisions are not a collaboration protocol.
 
-## Order of work
-
-1. **Local data first.** Decide whether users should own a directory of Markdown files or an app-managed store. Add round-trip export and a migration from v1 before changing the format. Move large writes off the UI thread, introduce per-note persistence, and evaluate IndexedDB or OPFS for the web. Keep document IDs stable when files move.
-2. **Editor and navigation.** Build undo/redo, Markdown editing, search and links above the core model. Keep the editor independent of the persistence transport. Test native input, browser input, reload, malformed data and storage failures on both builds.
-3. **Optional hosting.** When the first hosted feature has a concrete use case, define a versioned public wire contract and fixtures here. Pin the released contract in private CI and test both sides against the fixtures. Introduce globally unique document and workspace IDs, revisions, retry semantics and conflict recovery before enabling sync. Current numeric IDs are notebook-local.
-4. **Teams and billing.** Opt users into hosted workspaces explicitly. Authorize every operation in the service. Test permission revocation, expired subscriptions, offline edits and reconnects. Local notebooks must remain usable without an account or service connection.
-
-## Smoke check
-
-In a fresh data directory or browser profile, create a second note, type multiple lines including non-ASCII text, switch notes and reopen the app. Confirm selection and text survived. Try a long paste, then resize and use the sidebar toggle. On desktop check a second launch against the same directory. In the browser test a stale tab after an edit elsewhere and verify the newer data survives.
+See [the roadmap](roadmap.md) for future product scope and the planned offline collaboration proof.
