@@ -65,7 +65,7 @@ Duplicating a note creates an independent page drawing with a fresh asset UUID. 
 1. Read the manifest and the exact source of the target document. Preserve unrecognized metadata, block fences and unrelated content.
 2. Update the intended range and increment the revision. Recheck the file immediately before replacing it. On a conflict, keep both edits and reconcile them explicitly.
 3. For a new document, generate a fresh UUID, write `Notes/<uuid>.md` first, then append its ID to `notes`. For a rich embed, write its validated asset before adding the reference. Keep an existing active selection unless intentionally changing it.
-4. Reload or reopen the workspace to see external edits. Save any in-memory work first. Reload replaces the in-memory view with the current files.
+4. The app checks for external edits about once a second. Use Reload to force a refresh. Save any in-memory work first. Reload replaces the in-memory view with the current files.
 
 Use workspace-relative references with forward slashes. The accepted asset stems contain letters, numbers, underscores or hyphens, up to 160 UTF-8 bytes. Avoid Windows device names and names differing only in case. Nested paths, absolute paths and symlinks are unsupported. Rich sidecar formats have dedicated [table](../schemas/table-v1.json), [drawing](../schemas/drawing-v1.json) and [canvas](../schemas/canvas-v1.json) schemas. Theme and language choices are [local settings](design.md).
 
@@ -79,5 +79,5 @@ Import adds documents to the destination workspace and selects the imported acti
 
 - On first launch without a manifest, an existing `notebook.json` or browser key `synapbuddy.notebook` is converted to separate documents with fresh UUIDs. The legacy snapshot remains untouched. Reopening uses the new manifest. Retain the old snapshot until the migration is verified.
 - Text edits rewrite only changed documents. Creation and selection update the manifest. Each sidecar is independent. The current implementation reads all documents at startup and performs synchronous writes. It targets small workspaces.
-- Desktop holds an advisory `notebook.lock` and writes via temporary files in the same directory. Browser users should edit in one tab. Writes compare previous contents to detect stale edits. A separate process or tab can still race a write between comparison and replacement.
+- Desktop holds `desktop.lock` per open workspace, takes the advisory `notebook.lock` for file operations alongside CLI/MCP and writes via temporary files in the same directory. Browser users should edit in one tab. Writes compare previous contents to detect stale edits. A separate process or tab can still race a write between comparison and replacement.
 - Multi-file changes publish the manifest last. An interruption or quota failure may leave unlisted files. Back up the entire workspace before recovery. Resolve the storage problem and retry an interrupted import with the same bundle. Existing identical files can be reused. Restore a missing manifest from a backup before reopening an established workspace.

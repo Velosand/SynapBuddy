@@ -1,6 +1,6 @@
 # Product and engineering direction
 
-SynapBuddy is a local-first, programmable knowledge workspace for people and agents. The MIT client includes the editor, file formats, import and export, themes, localization, and future extension SDK, CLI and agent integration. A separate private project owns optional hosted infrastructure.
+SynapBuddy is a local-first, programmable knowledge workspace for people and agents. The MIT client includes the editor, file formats, import and export, themes, localization, the CLI and MCP tools. A separate private project owns optional hosted infrastructure.
 
 ## Foundation milestones
 
@@ -17,12 +17,10 @@ See the README for the implemented subset and test guide. The milestones describ
 
 ## Agents and plugins after the foundations
 
-Expose versioned schemas with examples. The future Rust CLI should reuse core operations for search, note creation, table queries, drawing and theme validation, and workspace checks. An optional local MCP server can expose the same operations, including targeted edits, backlinks, rendering and previews. Scope access by workspace and operation. Require expected revisions for changes, preview destructive edits and provide recovery. Large datasets should permit bounded queries and updates.
+Expose versioned schemas with examples. The [CLI and MCP server](agents.md) share operations for search, reading and guarded changes. Future additions include table queries, backlinks, rendering and previews. Scope access by workspace and operation. Require expected revisions for changes, preview destructive edits and provide recovery. Large datasets should permit bounded queries and updates.
 
 Design an explicit extension API for commands, views, panels, document blocks, table views, themes, translations, import/export, data sources and automations. Evaluate a capability-limited Wasm runtime on both targets. Preserve unsupported blocks even if the plugin is missing. Require explicit installation and grants. Keep the file format usable without a plugin marketplace.
 
-## Hosted service sequence
+## Cloud collaboration
 
-Build the useful local product first. Before the editor is mature, validate two-device sync with offline divergent edits and conflict recovery. Choose the collaboration algorithm after testing this scenario with text, structured rows, vector edits, attachments and deleted documents. Define a public versioned contract and fixtures. Pin releases of that contract in private CI. Keep persistence and network formats separate.
-
-Then work on hosted storage, account management, organizations, real-time collaboration, publishing, permissions, history, billing and subscriptions. The service enforces authorization, membership, storage quotas and entitlements. Test revoked access, expired plans, retries and reconnection. Moving local data into a hosted workspace requires user intent. Keep local work usable indefinitely offline.
+The initial [protocol](cloud.md) uses [Yrs replicas](sync.md), WebSockets, authenticated personal and team workspaces, presence, history and attachments. Explore larger notebooks, collaboration-aware undo, viewer UI, stronger conflict recovery and optional end-to-end encryption before wider deployment. Keep cloud storage opt-in and local work available indefinitely offline.

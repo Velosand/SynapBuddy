@@ -2,13 +2,16 @@
 
 ## Dependency direction
 
-The two Cargo packages keep the platform-specific boundary small. Add a new crate when a module has independent consumers, platform constraints or a meaningful dependency boundary.
+The Cargo packages keep the platform-specific boundary small. Add a new crate when a module has independent consumers, platform constraints or a meaningful dependency boundary.
 
 | Owner | Responsibilities |
 | --- | --- |
 | [Core notebook](../crates/core/src/notebook.rs) | Workspace and note UUIDs, revisions, metadata, ordering, selection, migration |
 | [Markdown](../crates/core/src/markdown.rs) | Pulldown-cmark events, original byte ranges, display spans and extension references |
 | [Rich data](../crates/core/src/rich.rs) | Versioned inert JSON objects, typed cells, strokes, connected cards, validation |
+| [Sync](../crates/sync/src/lib.rs) | Yrs projection, validation, SQLite and IndexedDB checkpoints |
+| [Agents](../crates/cli/src/main.rs) | Native CLI and scoped MCP access |
+| [Cloud](../crates/app/src/workspace/cloud.rs) | Device pairing, WebSocket transport, presence and workspace selection |
 | [Storage](../crates/app/src/storage.rs) | Local files or browser storage, stale detection, import, export |
 | [Design](../crates/app/src/design.rs) | Semantic theme, Fluent messages, controls and icons |
 | [Application shell](../crates/app/src/workspace.rs) | Window lifecycle, navigation, settings, save feedback and editor coordination |
@@ -29,8 +32,8 @@ The manifest tracks membership and the active note. Import validates IDs, sideca
 
 ## Public and private ownership
 
-Keep both local clients, the editor, local formats, schemas, import/export and future client integrations in this MIT repository. It must build from an independent clone. Keep the Cargo workspace, tooling and lockfile self-contained.
+Keep both local clients, the editor, local formats, schemas, import/export and client integrations in this MIT repository. It must build from an independent clone. Keep the Cargo workspace, tooling and lockfile self-contained.
 
-Use an independent private repository for accounts, hosted storage, authorization, subscriptions, workspace membership, synchronization, migrations and deployment. Use separate Git histories, credentials and release processes. Never ship service secrets to a client. Publish future API contracts and fixtures with the client. Private service tests should consume released contracts. Local file revisions are not a collaboration protocol.
+Use an independent private repository for accounts, hosted storage, authorization, subscriptions, workspace membership, synchronization, migrations and deployment. Use separate Git histories, credentials and release processes. Never ship service secrets to a client. Keep the [public API contract](cloud.md) with the client. Private service tests should consume released contracts. Local file revisions are not a collaboration protocol.
 
-See [the roadmap](roadmap.md) for future product scope and the planned offline collaboration proof.
+See [the roadmap](roadmap.md) for future product scope and the [offline collaboration tests](sync.md).

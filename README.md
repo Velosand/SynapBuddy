@@ -20,6 +20,20 @@ python web/build.py --serve
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Stop with Ctrl+C and run again after changes. On systems where Python is named `python3`, use that command. Running without `--serve` just builds the static files in `web/dist/`. Serve those files over HTTP on loopback or HTTPS with the `application/wasm` MIME type. The local Python server only serves static assets.
 
+## Local or cloud
+
+Choose **Use local workspace** on first launch, or press Escape. Local mode works without a service. **Settings → Workspace & account** lets you connect later. Connecting creates or opens a separate cloud workspace. To move existing notes, export the local notebook and import the bundle into the intended cloud workspace.
+
+**Connect cloud account** opens the sign-in page in your browser. Sign in, choose **Connect this device**, copy the short-lived code, paste it into SynapBuddy and choose **Connect**. The default development service address is [localhost:47831](http://localhost:47831). Hosting the API requires the separate service. Set `SYNAPBUDDY_SERVER` to a trusted HTTPS origin without a trailing slash at build time for another deployment.
+
+In Settings, enter a name to create a shared workspace or paste an invitation to join. Owners can copy a one-use editor invitation, review members, revoke access and recover an earlier checkpoint as a separate workspace. **Discuss** opens comments and [file attachments](docs/attachments.md). Use **Sign out and work locally** to return to the original notebook. Sign-out leaves offline files on disk and does not sign out of Clerk in the system browser.
+
+Desktop uses the OS credential store when available. Browser credentials live in memory. After reloading, connect again or open the last cached workspace offline. On both platforms, edits made in a cloud cache while disconnected merge after reconnecting to the same workspace. Keep backups. See [replica behavior and limits](docs/sync.md) and [cloud protocol](docs/cloud.md).
+
+## CLI and MCP
+
+Build with `cargo build --locked -p synapbuddy-cli`. Run `synapbuddy-cli list` to inspect the local workspace. Use `synapbuddy-cli --workspace PATH mcp` for a read-only stdio MCP server. Add `--allow-write` after `mcp` for agent editing. See the [CLI and MCP guide](docs/agents.md) for all eleven tools and safe editing examples.
+
 ## Using the notebook
 
 - **Live** opens by default. Write directly in the rendered page, select words to style them, or toggle bold before typing. Click a checklist box to change it. Enter continues a list, and Enter on an empty item leaves it.
@@ -37,11 +51,11 @@ Desktop uses the OS local application data directory. On Windows this is normall
 
 Browser notes live in this browser profile's local storage under `synapbuddy.v2/`. Keep the same scheme, hostname and port to reopen them. Use one editing tab. Clearing site data or ending a private browsing session may erase them. The browser build needs its static assets available at launch.
 
-Desktop and browser stores are independent. Use Settings → Export and copy the JSON into Settings → Import in the destination. The bundle contains active documents and referenced supported blocks. Trash stays local. Keep a backup of important data. Local files and bundles are plain text. An old `notebook.json` or `synapbuddy.notebook` snapshot migrates on first launch and the original stays in place.
+Local desktop and browser stores are independent. Use Settings → Export and copy the JSON into Settings → Import in the destination. The bundle contains active documents and referenced supported blocks. Bundles omit trash. Cloud sync includes trash. Keep a backup of important data. Local files and bundles are plain text. An old `notebook.json` or `synapbuddy.notebook` snapshot migrates on first launch and the original stays in place.
 
 ## Scope of this build
 
-This is an early foundation for small notebooks. Text and component changes save synchronously. Each document is an individual Markdown file tracked by a manifest. External edits require Reload. Drawings span the note width and up to 10,000 logical pixels vertically. Objects stay at page coordinates when the text changes. A drawing is stored separately and travels with the workspace bundle. Undo history is in memory. Cloud sync, executable plugins, CLI and MCP tools are future work.
+This is an early foundation for small notebooks. Text and component changes save synchronously. Each document is an individual Markdown file tracked by a manifest. SynapBuddy checks for external edits about once a second when idle. Drawings span the note width and up to 10,000 logical pixels vertically. Objects stay at page coordinates when the text changes. A drawing is stored separately and travels with the workspace bundle. Undo history is in memory. Cloud collaboration is experimental. The application opens owner and editor workspaces. Viewer access is currently API-only. Executable plugins are future work.
 
 ## Documentation
 
