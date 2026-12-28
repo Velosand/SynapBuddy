@@ -100,15 +100,38 @@ pub fn live_spans(source: &str) -> Vec<Span> {
     spans
 }
 
+/// Restrict names to a portable subset shared by the browser and OS backends.
+/// The caller checks the enclosing directory and extension separately.
+pub fn valid_asset_stem(stem: &str) -> bool {
+    if stem.is_empty()
+        || stem.len() > 160
+        || !stem
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+    {
+        return false;
+    }
+    let upper = stem.to_uppercase();
+    !matches!(upper.as_str(), "CON" | "NUL" | "AUX" | "PRN")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            upper
+                .strip_prefix(prefix)
+                .is_some_and(|s| s.chars().count() == 1 && s.chars().all(char::is_numeric))
+        })
+}
+
 /// Read a top-level fenced extension only when it is complete. Unknown keys
 /// remain in the original text for other clients and future versions.
 fn fenced(info: &str, raw: &str) -> BlockKind {
+    fn default_version() -> u32 {
+        1
+    }
     #[derive(Deserialize)]
     struct Reference {
         id: String,
         source: String,
-        #[serde(default)]
-        version: Option<u32>,
+        #[serde(default = "default_version")]
+        version: u32,
     }
     let Some(kind) = info.strip_prefix("synap:") else {
         return BlockKind::Code(info.to_owned());
@@ -151,8 +174,8 @@ fn fenced(info: &str, raw: &str) -> BlockKind {
     let valid_path = source
         .strip_prefix(dir)
         .and_then(|path| path.strip_suffix(suffix))
-        .is_some_and(|stem| !stem.is_empty() && !stem.contains(['/', '\\', ':', '\0']));
-    if id.trim().is_empty() || version.is_some_and(|v| v != 1) || !valid_path {
+        .is_some_and(valid_asset_stem);
+    if id.trim().is_empty() || version != 1 || !valid_path {
         return unknown();
     }
     BlockKind::Embed(Embed {
@@ -263,6 +286,14 @@ pub fn parse(source: &str) -> Vec<Block> {
                         && !matches!(block.kind, BlockKind::Code(_))
                     {
                         block.text.pop();
+                        // A terminal newline can be part of a styled leaf
+                        // (e.g. code inside a quote), not just layout spacing.
+                        if let Some(last) = block.spans.last_mut() {
+                            last.range.end = last.range.end.min(block.text.len());
+                            if last.range.is_empty() {
+                                block.spans.pop();
+                            }
+                        }
                     }
                 }
             }
@@ -341,6 +372,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn projected_ranges_are_valid_for_nested_code_and_empty_lines() {
+        for source in [
+            "> ~~~rs\n> hello\n> ~~~\n",
+            "> ~~~\n>\n> ~~~",
+            "A | B\n---|---\n | \n",
+            "> _Łódź_ **🎒**\n",
+            "> &#10;",
+        ] {
+            for block in parse(source) {
+                for span in block.spans {
+                    assert!(!span.range.is_empty());
+                    assert!(block.text.get(span.range).is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn source_edits_preserve_unrelated_bytes_and_unknown_extensions() {
         let mut source = "# First\r\n\r\n  <!-- metadata -->\r\n\r\nParagraph 🪴\r\n\r\n```synap:acme/calendar\r\n{ \"future\" : true }\r\n```\r\n".to_owned();
         let original = source.clone();
@@ -353,6 +402,17 @@ mod tests {
         );
         source.replace_range(blocks[2].range.clone(), "Zmieniony");
         assert_eq!(source, original.replace("Paragraph 🪴", "Zmieniony"));
+    }
+
+    #[test]
+    fn names_reject_reserved_devices_or_path_separators() {
+        assert!(valid_asset_stem("Łódź_2026-12"));
+        for invalid in [
+            "", "NUL", "prn", "aux", "cOm0", "lptⅦ", "../x", "a\\b", "A:x", "a.b", "..",
+        ] {
+            assert!(!valid_asset_stem(invalid));
+        }
+        assert!(!valid_asset_stem(&"Ż".repeat(81)));
     }
 
     #[test]
