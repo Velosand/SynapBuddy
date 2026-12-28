@@ -1,6 +1,7 @@
 //! Shared GPUI input for notes and inline forms. UTF-16 at the platform boundary.
 mod commands;
 mod live;
+mod presence;
 
 use crate::design::{Theme, theme, tr};
 pub use commands::Format;
@@ -32,6 +33,7 @@ pub struct Editor {
     text: String,
     anchor: usize,
     caret: usize,
+    peers: Vec<(String, usize, usize)>,
     marked: Option<Range<usize>>,
     layout: Option<TextLayout>,
     scroll: ScrollHandle,
@@ -55,6 +57,7 @@ impl Editor {
             text: text.to_owned(),
             anchor: 0,
             caret: 0,
+            peers: Vec::new(),
             marked: None,
             layout: None,
             scroll: ScrollHandle::new(),
@@ -154,6 +157,7 @@ impl Editor {
     }
 
     pub fn open(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.peers.clear();
         self.text = text.to_owned();
         self.project();
         self.layout = None;
@@ -169,7 +173,52 @@ impl Editor {
         cx.notify();
     }
 
-    fn selection(&self) -> Range<usize> {
+    pub fn receive(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text == text {
+            return;
+        }
+        let common = self
+            .text
+            .bytes()
+            .zip(text.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = self
+            .text
+            .bytes()
+            .rev()
+            .zip(text.bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            .min(self.text.len().min(text.len()) - common);
+        let map = |i: usize| {
+            text.floor_char_boundary(if i <= common {
+                i
+            } else if i >= self.text.len() - suffix {
+                text.len() - (self.text.len() - i)
+            } else {
+                i.min(text.len() - suffix)
+            })
+        };
+        self.anchor = map(self.anchor);
+        self.caret = map(self.caret);
+        self.text = text.into();
+        self.history = History::default();
+        self.layout = None;
+        self.marked = None;
+        self.syntax = None;
+        self.pending = None;
+        self.resume_style = None;
+        self.project();
+        if self.mode == Mode::Live {
+            self.anchor = self.page.snap(self.anchor);
+            self.caret = self.page.snap(self.caret);
+        }
+        window.notify_text_input_changed(&self.focus);
+        cx.notify();
+    }
+
+    pub fn selection(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
     }
 
@@ -688,6 +737,8 @@ impl Render for Editor {
         } else {
             Vec::new()
         };
+        let peers = self.collaborators(&t);
+        let (runs, cursors) = presence::project(runs, &peers, |i| i, |_| true);
         let runs = overlay(runs, selection, t.selection);
         // Keep the last line measurable, even when it is empty.
         let placeholder = if self.placeholder.is_empty() && !plain {
@@ -791,6 +842,7 @@ impl Render for Editor {
                                     ElementInputHandler::new(bounds, editor.clone()),
                                     cx,
                                 );
+                                presence::paint(window, &layout, cursors);
                                 if focus.is_focused(window)
                                     && let Some(pos) = layout.position_for_index(caret)
                                 {

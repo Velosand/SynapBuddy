@@ -525,6 +525,7 @@ impl Editor {
         let selected = self.selection();
         let focused = self.focus.is_focused(window);
         let active = self.page.index(self.caret);
+        let peers = self.collaborators(&t);
         let reveal = std::mem::take(&mut self.reveal);
         let mut seen = HashSet::new();
         self.page.layouts = vec![None; self.page.lines.len()];
@@ -609,7 +610,13 @@ impl Editor {
             };
             let start = line.display(selected.start);
             let end = line.display(selected.end);
-            let runs = overlay(highlights(&line.spans, &t), start..end, t.selection);
+            let (runs, cursors) = presence::project(
+                highlights(&line.spans, &t),
+                &peers,
+                |at| line.display(at),
+                |at| self.page.index(at) == i,
+            );
+            let runs = overlay(runs, start..end, t.selection);
             let visible = if self.text.is_empty() {
                 tr(cx, "untitled")
             } else {
@@ -638,6 +645,7 @@ impl Editor {
                     canvas(
                         |_, _, _| (),
                         move |_, _, window, cx| {
+                            presence::paint(window, &layout, cursors);
                             if paint_cursor && let Some(p) = layout.position_for_index(caret) {
                                 let h = layout.line_height();
                                 window.paint_quad(fill(
