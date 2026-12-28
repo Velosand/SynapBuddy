@@ -43,6 +43,30 @@ fn exchange(a: &mut Replica, b: &mut Replica, left: Vec<u8>, right: Vec<u8>) -> 
     result
 }
 #[test]
+fn metadata_edit_and_remote_revision_bump_both_survive() {
+    let (mut files, id) = seed();
+    let path = note(id);
+    let (mut a, mut b) = replicas(&files);
+    let old = files[&path].clone();
+    files.insert(
+        path.clone(),
+        old.replace("# external", "# external\r\ntags: [demo]"),
+    );
+    let left = a.capture(&files).unwrap().unwrap();
+    files.insert(
+        path.clone(),
+        old.replace("revision: 1", "revision: 2")
+            .replace("Intro", "Title"),
+    );
+    let right = b.capture(&files).unwrap().unwrap();
+    let result = exchange(&mut a, &mut b, left, right);
+    assert_eq!(
+        result[&path],
+        files[&path].replace("# external", "# external\r\ntags: [demo]")
+    );
+}
+
+#[test]
 fn offline_restart_and_external_multi_edit_merge_with_typing() {
     let (mut files, id) = seed();
     let path = note(id);

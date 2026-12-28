@@ -23,9 +23,24 @@ struct Manifest {
 pub(crate) enum Key {
     Workspace,
     Header(Uuid),
+    Revision(Uuid),
     Trashed(Uuid),
     Index(Uuid),
     Asset(String, assets::Part),
+}
+
+// Keep the revision value independent from the rest of the front matter. Every
+// editor keystroke can bump that value while a CLI edits tags and comments.
+fn revision_value(header: &str) -> Option<std::ops::Range<usize>> {
+    let mut offset = 0;
+    for line in header.split_inclusive('\n') {
+        if let Some(value) = line.strip_prefix("revision:") {
+            let start = offset + line.len() - value.trim_start().len();
+            return Some(start..start + value.trim().len());
+        }
+        offset += line.len();
+    }
+    None
 }
 
 #[derive(Default, PartialEq)]
@@ -55,7 +70,13 @@ impl Projection {
                     .get(&path)
                     .with_context(|| format!("Missing {path}"))?;
                 let note = Note::from_markdown(raw, Some(id))?;
-                let header = &raw[..raw.len() - note.text().len()];
+                let mut header = raw[..raw.len() - note.text().len()].to_string();
+                if let Some(range) = revision_value(&header) {
+                    state
+                        .fields
+                        .insert(Key::Revision(id), json!(&header[range.clone()]));
+                    header.replace_range(range, "1");
+                }
                 state.fields.insert(Key::Header(id), json!(header));
                 state.fields.insert(Key::Index(id), json!(index));
                 state.fields.insert(Key::Trashed(id), json!(trash));
@@ -90,7 +111,14 @@ impl Projection {
         for (key, value) in &self.fields {
             match key {
                 Key::Header(id) => {
-                    let header = value.as_str().context("Invalid note header")?;
+                    let mut header = value.as_str().context("Invalid note header")?.to_owned();
+                    if let Some(revision) = self.fields.get(&Key::Revision(*id))
+                        && let Some(range) = revision_value(&header)
+                    {
+                        let revision = revision.as_str().context("Invalid revision")?;
+                        ensure!(revision.parse::<u64>().is_ok(), "Invalid revision");
+                        header.replace_range(range, revision);
+                    }
                     let body = self.texts.get(id).map_or("", String::as_str);
                     let raw = format!("{header}{body}");
                     ensure!(
