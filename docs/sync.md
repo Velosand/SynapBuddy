@@ -11,7 +11,11 @@ The [sync crate](../crates/sync/src/lib.rs) uses one Yrs document per workspace.
 3. Save a full checkpoint after capture. Send incremental updates while connected and exchange full snapshots on reconnect. Duplicate updates are idempotent.
 4. Apply an incoming update on a candidate replica. Reject invalid or incomplete updates and request a full snapshot on reconnect. Validate the projected files and compare the previous contents before writing. Publish the manifest last.
 
-A cached snapshot contains local and remote content, including unsent changes. The desktop stores the latest snapshot in a single SQLite row in `.synap/sync/state.db` within the cloud cache. The browser uses a base64 string in localStorage under a per-workspace key prefixed by `synapbuddy.sync.v1/`. The synchronous browser storage adapter can run out of quota, especially with large drawings. Clearing browser data discards unsynced changes. Neither cache offers end-to-end encryption. Never share checkpoints publicly.
+A cached snapshot contains local and remote content, including unsent changes. The desktop stores the latest snapshot in a single SQLite row in `.synap/sync/state.db` within the cloud cache. Neither cache offers end-to-end encryption. Never share checkpoints publicly.
+
+The browser stores checkpoints in the `synapbuddy.sync` IndexedDB database. Each write first journals the full base64 snapshot synchronously under a per-workspace localStorage key prefixed by `synapbuddy.sync.v1/`. A successful IndexedDB commit replaces that journal with a marker. A crash or blocked IndexedDB write leaves the journal authoritative. Startup preloads committed snapshots before starting the editor. If a marker points to an unavailable snapshot, opening that cache fails rather than creating duplicate history. Restore database access and reload. The Markdown and JSON files stay in localStorage.
+
+Keep only one browser tab open per workspace. The journal requires enough localStorage space for one full snapshot in addition to the logical files. Large drawings can exceed this quota. Clearing browser data discards unsynced changes.
 
 ## What merges
 
@@ -27,3 +31,5 @@ The sync model accepts the workspace manifest, listed notes including trash, and
 ## Verification
 
 Run `cargo test --locked -p synapbuddy-sync`. The two-replica tests exercise an offline restart, external Unicode edits, concurrent object updates, note creation, trash, restore, table appends, card deletion, duplicate delivery, invalid paths and missing update history. The SQLite tests use isolated temporary directories.
+
+With the [browser smoke test prerequisites](../web/tests/README.md), run `node web/tests/checkpoints.cjs` to exercise IndexedDB, recovery from interrupted writes and blocked storage in an isolated browser profile.

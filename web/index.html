@@ -18,8 +18,83 @@
       if (event.target instanceof HTMLCanvasElement) event.preventDefault();
     });
     const status = document.getElementById("startup");
+    // Rust's storage interface is synchronous. Journal each checkpoint before
+    // returning, then free the localStorage space after the IDB commit.
+    const marker = "@indexeddb-v1";
+    const snapshots = new Map();
+    const pending = new Map();
+    let database;
+    function openCache() {
+      return database ??= new Promise((resolve, reject) => {
+        const request = indexedDB.open("synapbuddy.sync", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("snapshots");
+        request.onerror = request.onblocked = () => reject(new Error("IndexedDB unavailable"));
+        request.onsuccess = () => {
+          request.result.onversionchange = () => request.result.close();
+          resolve(request.result);
+        };
+      });
+    }
+
+    async function preload() {
+      const keys = Object.keys(localStorage).filter(key =>
+        key.startsWith("synapbuddy.sync.v1/") && localStorage.getItem(key) === marker);
+      if (!keys.length) return;
+      const db = await openCache();
+      const store = db.transaction("snapshots").objectStore("snapshots");
+      await Promise.all(keys.map(key => new Promise((resolve, reject) => {
+        const request = store.get(key);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          if (typeof request.result === "string" && !snapshots.has(key)) {
+            snapshots.set(key, request.result);
+          }
+          resolve();
+        };
+      })));
+    }
+
+    async function flush(key, data) {
+      const generation = Symbol();
+      pending.set(key, generation);
+      try {
+        const db = await openCache();
+        if (pending.get(key) !== generation) return;
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("snapshots", "readwrite", { durability: "strict" });
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error);
+          tx.objectStore("snapshots").put(data, key);
+        });
+        if (pending.get(key) === generation && localStorage.getItem(key) === data) {
+          snapshots.set(key, data);
+          localStorage.setItem(key, marker);
+        }
+      } catch {
+        // The synchronous journal stays authoritative on blocked or full IDB.
+      } finally {
+        if (pending.get(key) === generation) pending.delete(key);
+      }
+    }
+
+    globalThis.synapbuddyReadCheckpoint = key => {
+      const value = localStorage.getItem(key);
+      if (value !== marker) return value;
+      if (!snapshots.has(key)) throw new Error("Missing IndexedDB checkpoint");
+      return snapshots.get(key);
+    };
+    globalThis.synapbuddyWriteCheckpoint = (key, data) => {
+      localStorage.setItem(key, data);
+      void flush(key, data);
+    };
     try {
-      const { default: init } = await import("./synapbuddy.js");
+      // Blocked IDB must not prevent startup in local mode. If recovery fails,
+      // a marker with no loaded value raises an error instead of reseeding.
+      const [module] = await Promise.all([
+        import("./synapbuddy.js"),
+        Promise.race([preload().catch(() => {}), new Promise(r => setTimeout(r, 2000))]),
+      ]);
+      const { default: init } = module;
       await init();
       status.remove();
     } catch (error) {

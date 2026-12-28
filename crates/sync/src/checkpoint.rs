@@ -98,15 +98,16 @@ mod platform {
 
 #[cfg(target_family = "wasm")]
 mod platform {
-    use anyhow::{Context, Result, anyhow};
+    use anyhow::{Result, anyhow};
     use base64::{Engine, engine::general_purpose::STANDARD};
+    use wasm_bindgen::prelude::*;
 
-    fn storage() -> Result<web_sys::Storage> {
-        web_sys::window()
-            .context("Missing browser window")?
-            .local_storage()
-            .map_err(|_| anyhow!("Browser blocked local storage"))?
-            .context("Browser storage unavailable")
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(catch, js_name = synapbuddyReadCheckpoint)]
+        fn read(key: &str) -> Result<Option<String>, JsValue>;
+        #[wasm_bindgen(catch, js_name = synapbuddyWriteCheckpoint)]
+        fn write(key: &str, data: &str) -> Result<(), JsValue>;
     }
 
     fn key(location: &str) -> String {
@@ -114,15 +115,12 @@ mod platform {
     }
 
     pub fn load(location: &str) -> Result<Option<Vec<u8>>> {
-        let raw = storage()?
-            .get_item(&key(location))
-            .map_err(|_| anyhow!("Cannot access checkpoint"))?;
+        let raw = read(&key(location)).map_err(|_| anyhow!("Cannot access checkpoint"))?;
         Ok(raw.map(|s| STANDARD.decode(s)).transpose()?)
     }
 
     pub fn store(location: &str, data: &[u8]) -> Result<()> {
-        storage()?
-            .set_item(&key(location), &STANDARD.encode(data))
+        write(&key(location), &STANDARD.encode(data))
             .map_err(|_| anyhow!("Browser storage full or blocked"))
     }
 }
