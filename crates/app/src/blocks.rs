@@ -96,6 +96,10 @@ pub struct BlockView {
 }
 
 impl BlockView {
+    pub fn busy(&self) -> bool {
+        self.drag.is_some() || self.draft.is_some()
+    }
+
     pub fn new(kind: &str, data: &str, _: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             asset: Asset::decode(kind, data),

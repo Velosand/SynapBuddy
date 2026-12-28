@@ -131,6 +131,15 @@ impl Session {
                     .truncate()
                     .child(title(self.book.current(), cx)),
             )
+            .when(self.cloud.active() && self.cloud.authenticated(), |s| {
+                s.child(
+                    button("comments", tr(cx, "cloud-discussion"), t)
+                        .text_color(rgb(t.accent))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_comments(window, cx)),
+                        ),
+                )
+            })
             .child(tabs);
         column()
             .size_full()
@@ -172,6 +181,7 @@ impl Session {
                 )
             })
             .child(div().flex_1().min_h_0().child(content))
+            .when_some(self.comments_panel(t, cx), |s, panel| s.child(panel))
             .child(self.status(t, cx))
     }
 }

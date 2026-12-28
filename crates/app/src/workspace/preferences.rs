@@ -258,7 +258,8 @@ impl Session {
                 .overflow_y_scroll()
                 .gap(px(t.gap * 1.5));
             body =
-                body.child(label("appearance"))
+                body.child(self.account_panel(t, cx))
+                    .child(label("appearance"))
                     .child(themes)
                     .child(
                         row().child(
@@ -271,7 +272,14 @@ impl Session {
                     )
                     .child(label("language").mt_2())
                     .child(languages)
-                    .child(label("workspace").mt_4())
+                    .child(
+                        label(if self.cloud.active() {
+                            "cloud-storage"
+                        } else {
+                            "workspace"
+                        })
+                        .mt_4(),
+                    )
                     .child(
                         div()
                             .bg(rgb(t.surface))

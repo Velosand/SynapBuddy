@@ -131,6 +131,10 @@ async function exercise(page) {
   await page.goto(origin);
   await page.locator("canvas").first().waitFor({ state: "visible", timeout: 15000 });
   const start = await checkFile("starter workspace", s => s.manifest.notes.length === 1);
+  await frames();
+  await shot("setup");
+  await page.keyboard.press("Escape");
+  await waitFor("local mode", () => page.evaluate(() => JSON.parse(localStorage.getItem("synapbuddy.v2/.synap/connection.json"))?.mode === "local"));
   await systemTheme("light");
   await systemTheme("dark");
   await systemTheme("light");

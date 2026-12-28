@@ -1,4 +1,5 @@
 //! Single-window application shell. Live and Source share one Markdown buffer.
+mod cloud;
 mod document;
 mod ink;
 mod notes;
@@ -77,6 +78,7 @@ enum Panel {
 }
 
 struct Session {
+    cloud: cloud::Cloud,
     ink: ink::PageInk,
     actions: notes::NoteActions,
     storage: Storage,
@@ -156,6 +158,7 @@ impl Session {
             });
         }
         let mut this = Self {
+            cloud: Default::default(),
             ink: Default::default(),
             actions: notes::NoteActions::default(),
             storage,
@@ -179,6 +182,7 @@ impl Session {
         };
         this.load_preferences(window, cx);
         this.show_current(window, cx);
+        this.start_cloud(window, cx);
         this
     }
 
@@ -188,6 +192,7 @@ impl Session {
     }
 
     fn persist(&mut self, cx: &mut Context<Self>) {
+        self.cloud.dirty = true;
         self.save_error = self
             .storage
             .save(&self.book)
@@ -197,6 +202,7 @@ impl Session {
     }
 
     fn write_asset(&mut self, path: &str, data: &str, cx: &mut Context<Self>) {
+        self.cloud.dirty = true;
         if let Err(e) = self.storage.write_asset(path, data) {
             self.failed_assets.insert(path.into(), data.into());
             self.save_error = Some(format!("{e:#}"));
@@ -245,6 +251,7 @@ impl Session {
     }
 
     fn show_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cloud.dirty = true;
         self.actions = notes::NoteActions::default();
         let note = self.book.current();
         self.editor
@@ -327,6 +334,12 @@ impl Session {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cloud.setup {
+            if event.keystroke.key == "escape" {
+                self.choose_local(window, cx);
+            }
+            return;
+        }
         if self.note_key(event, window, cx) {
             return;
         }

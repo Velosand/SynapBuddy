@@ -250,19 +250,24 @@ impl Session {
                     .rounded_full()
                     .bg(rgb(if self.save_error.is_some() {
                         t.danger
+                    } else if self.cloud.active() && self.cloud.status() != "cloud-online" {
+                        t.muted
                     } else {
                         t.success
                     })),
             )
             .child(tr(
                 cx,
-                if cfg!(target_family = "wasm") {
+                if self.cloud.active() {
+                    self.cloud.status()
+                } else if cfg!(target_family = "wasm") {
                     "browser"
                 } else {
                     "local"
                 },
             ))
             .child(div().flex_1())
+            .child(self.cloud.presence_label(note.id(), cx))
             .child(format!("r{}", note.revision()))
             .child("·")
             .child(words(cx, self.editor.read(cx).word_count()))
@@ -286,6 +291,9 @@ impl Render for Session {
             .font_family(t.ui_font.clone())
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::key));
+        if self.cloud.setup {
+            return root.child(self.setup_screen(&t, cx));
+        }
         if show_list {
             root = root.child(
                 div()
