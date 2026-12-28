@@ -129,6 +129,7 @@ impl BlockView {
                                     } else {
                                         None
                                     },
+                                    parent.read(cx).drag.is_some(),
                                     geometry,
                                     accent,
                                     window,

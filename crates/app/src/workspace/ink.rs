@@ -40,7 +40,7 @@ impl Session {
         })
         .detach();
         cx.observe(&view, |this, layer, cx| {
-            if layer.read(cx).editing_label() {
+            if layer.read(cx).editing_properties() {
                 this.ink.inspector = true;
             }
             cx.notify();

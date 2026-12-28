@@ -41,6 +41,7 @@ pub struct Editor {
     mode: Mode,
     syntax: Option<Vec<Span>>,
     placeholder: String,
+    pub(crate) label_style: Option<(f32, u32)>,
     page: live::Page,
     pending: Option<Format>,
     resume_style: Option<Format>,
@@ -63,6 +64,7 @@ impl Editor {
             mode: Mode::Plain,
             syntax: None,
             placeholder: String::new(),
+            label_style: None,
             page: Default::default(),
             pending: None,
             resume_style: None,
@@ -723,10 +725,18 @@ impl Render for Editor {
                 t.line_height
             }))
             .text_color(rgb(if self.text.is_empty() { t.muted } else { t.ink }))
+            .when_some(self.label_style, |s, (size, color)| {
+                s.text_size(px(size))
+                    .line_height(px(size * 1.25))
+                    .text_color(rgb(color))
+            })
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.label_style.is_some() {
+                        cx.stop_propagation();
+                    }
                     this.focus.focus(window, cx);
                     window.request_virtual_keyboard();
                     this.dragging = true;

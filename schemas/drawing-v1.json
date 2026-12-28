@@ -47,6 +47,11 @@
             "default": "pen"
           },
           "text": { "type": "string" },
+          "anchors": {
+            "description": "Optional normalized coordinates in each bound object's unrotated bounds. Null chooses a facing edge.",
+            "type":"array","minItems":2,"maxItems":2,
+            "items":{"type":["array","null"],"minItems":2,"maxItems":2,"items":{"type":"number","minimum":0,"maximum":1}}
+          },
           "bindings": {
             "description": "Start and end target IDs for lines or arrows. Null means free.",
             "type": "array", "minItems": 2, "maxItems": 2,

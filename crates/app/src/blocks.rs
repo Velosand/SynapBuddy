@@ -195,10 +195,14 @@ impl BlockView {
                 label.text.clone()
             }
             (Body::Drawing { .. }, Target::Color { initial, .. }) => format!("#{initial:06X}"),
-            (Body::Drawing { .. }, Target::NewLabel { .. }) => tr(cx, "sketch-label"),
+            (Body::Drawing { .. }, Target::NewLabel { .. }) => String::new(),
             _ => return,
         };
         let editor = cx.new(|cx| Editor::new(&text, window, cx));
+        if let Some(style) = self.label_style(target, &theme(cx)) {
+            editor.update(cx, |field, _| field.label_style = Some(style));
+            cx.observe(&editor, |_, _, cx| cx.notify()).detach();
+        }
         // Opening a form can originate on mouse-down. Prevent the drawing panel
         // or the outer live editor from claiming focus after this callback.
         window.prevent_default();
@@ -275,6 +279,7 @@ impl BlockView {
                 if !text.trim().is_empty() {
                     let id = Uuid::new_v4();
                     strokes.push(synapbuddy_core::rich::Stroke {
+                        anchors: [None; 2],
                         bindings: [None; 2],
                         id,
                         shape: synapbuddy_core::rich::Shape::Text,
@@ -425,7 +430,9 @@ impl Render for BlockView {
                     .on_click(cx.listener(|this, _, _, cx| this.history(true, cx))),
             );
         }
-        if let Some(draft) = &self.draft {
+        if let Some(draft) = &self.draft
+            && !self.inline_label()
+        {
             root.child(self.form(draft, &t, cx))
                 .child(body.opacity(0.65))
         } else {

@@ -110,8 +110,10 @@ impl Sketch {
                 }
                 stroke.points[1] = next;
                 if stroke.connector() {
-                    stroke.bindings[0] = geometry::target(start, area, origin, None);
-                    stroke.bindings[1] = geometry::target(start, area, pos, stroke.bindings[0]);
+                    stroke.bindings[1] = None;
+                    let free = event.modifiers.control || event.modifiers.platform;
+                    geometry::attach(stroke, 0, start, area, origin, true, free);
+                    geometry::attach(stroke, 1, start, area, pos, true, free);
                 }
             }
         } else if let Some(i) = start.iter().position(|s| Some(s.id) == selected) {
@@ -119,12 +121,20 @@ impl Sketch {
             if let Some(index) = self.handle {
                 geometry::transform(stroke, &start[i], area, index, pos);
                 if stroke.connector() {
-                    stroke.bindings[index] =
-                        geometry::target(start, area, pos, stroke.bindings[1 - index]);
+                    geometry::attach(
+                        stroke,
+                        index,
+                        start,
+                        area,
+                        pos,
+                        false,
+                        event.modifiers.control || event.modifiers.platform,
+                    );
                 }
             } else {
                 let [x, y] = normalized(area, origin);
                 stroke.bindings = [None; 2];
+                stroke.anchors = [None; 2];
                 stroke.points.clone_from(&start[i].points);
                 stroke.translate([next[0] - x, next[1] - y]);
             }
@@ -205,6 +215,11 @@ impl BlockView {
     }
 
     fn sketch_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline_label() {
+            self.finish_edit(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.draft.is_some() || self.drag.is_some() {
             return;
         }
@@ -245,6 +260,7 @@ impl BlockView {
                 points.push(pos);
             }
             strokes.push(Stroke {
+                anchors: [None; 2],
                 bindings: [None; 2],
                 id,
                 text: String::new(),
@@ -269,6 +285,9 @@ impl BlockView {
                     cx.notify();
                     return;
                 };
+                if stroke.connector() {
+                    self.sketch.handle = geometry::grip(stroke, area, e.position);
+                }
                 self.selected = Some(stroke.id);
                 self.sketch.ink = stroke.rgb();
                 self.sketch.width = stroke.width;
@@ -292,6 +311,7 @@ impl BlockView {
         let Some(id) = self.selected.take() else {
             return;
         };
+        self.draft = None;
         self.change(cx, |body| {
             if let Body::Drawing { strokes } = body {
                 strokes.retain(|s| s.id != id);
@@ -322,6 +342,7 @@ impl BlockView {
                 let delta = nudge(bounds.size, e.keystroke.key.as_str(), amount);
                 self.update_selected(cx, |s| {
                     s.bindings = [None; 2];
+                    s.anchors = [None; 2];
                     s.translate(delta)
                 });
             }
@@ -376,8 +397,36 @@ impl BlockView {
         cx.notify();
     }
 
-    pub fn editing_label(&self) -> bool {
-        self.draft.is_some()
+    pub(super) fn inline_label(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_some_and(|d| matches!(d.target, Target::Label(_) | Target::NewLabel { .. }))
+    }
+
+    pub(super) fn label_style(&self, target: Target, t: &Theme) -> Option<(f32, u32)> {
+        let height = if self.sketch.page.is_some() {
+            PAGE_HEIGHT
+        } else {
+            288.
+        };
+        match target {
+            Target::Label(id) => {
+                let s = self.strokes().iter().find(|s| s.id == id)?;
+                let (lo, hi) = s.extents();
+                let size = if s.shape == Shape::Text {
+                    ((hi[1] - lo[1]) * height / 44. * (t.ui_size + s.width)).clamp(9., 96.)
+                } else {
+                    t.ui_size
+                };
+                Some((size, s.rgb()?))
+            }
+            Target::NewLabel { ink, width, .. } => Some((t.ui_size + width, ink)),
+            _ => None,
+        }
+    }
+
+    pub fn editing_properties(&self) -> bool {
+        self.draft.is_some() && !self.inline_label()
     }
 
     fn strokes(&self) -> &[Stroke] {
@@ -412,6 +461,7 @@ impl BlockView {
         };
         item.id = Uuid::new_v4();
         item.bindings = [None; 2];
+        item.anchors = [None; 2];
         let size = self.surface.get().size;
         let delta = |extent: f32, last: f32| {
             let v = 18. / extent.max(1.);
@@ -773,7 +823,9 @@ impl BlockView {
     }
 
     pub fn page_properties(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
-        if let Some(draft) = &self.draft {
+        if let Some(draft) = &self.draft
+            && !self.inline_label()
+        {
             return self.form(draft, t, cx);
         }
         let label = |key| {
@@ -829,7 +881,17 @@ impl BlockView {
                 .on_key_down(cx.listener(Self::sketch_key))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::sketch_down))
         });
-        for label in strokes.iter().filter(|s| !s.text.is_empty()) {
+        let editing = self.draft.as_ref().and_then(|d| {
+            if let Target::Label(id) = d.target {
+                Some(id)
+            } else {
+                None
+            }
+        });
+        for label in strokes
+            .iter()
+            .filter(|s| !s.text.is_empty() && Some(s.id) != editing)
+        {
             let ([x, y], [u, v]) = label.extents();
             let height = if self.sketch.page.is_some() {
                 PAGE_HEIGHT
@@ -878,6 +940,92 @@ impl BlockView {
                     .text_color(rgb(label.rgb().expect("validated color")))
                     .child(label.text.clone()),
             );
+        }
+        if let Some(draft) = &self.draft
+            && let Some((font, _)) = self.label_style(draft.target, t)
+        {
+            let height = if self.sketch.page.is_some() {
+                PAGE_HEIGHT
+            } else {
+                288.
+            };
+            let (lo, hi, shape) = match draft.target {
+                Target::Label(id) => {
+                    let Some(label) = strokes.iter().find(|s| s.id == id) else {
+                        return panel;
+                    };
+                    let (lo, hi) = label.extents();
+                    (lo, hi, label.shape)
+                }
+                Target::NewLabel { points: [a, b], .. } => (
+                    [a[0].min(b[0]), a[1].min(b[1])],
+                    [a[0].max(b[0]), a[1].max(b[1])],
+                    Shape::Text,
+                ),
+                _ => unreachable!(),
+            };
+            let text = draft.editor.read(cx).text();
+            let is_text = shape == Shape::Text;
+            let connector = matches!(shape, Shape::Arrow | Shape::Line);
+            let line = font * 1.25;
+            let wrapper =
+                row()
+                    .absolute()
+                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                        match e.keystroke.key.as_str() {
+                            "enter" if !e.keystroke.modifiers.shift => {
+                                this.finish_edit(w, cx);
+                            }
+                            "escape" => {
+                                this.draft = None;
+                                this.sketch.focus.focus(w, cx);
+                                cx.notify();
+                            }
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }));
+            let field = if is_text {
+                wrapper
+                    .left(relative(lo[0]))
+                    .top(px(lo[1] * height))
+                    .w(relative(hi[0] - lo[0]))
+                    .h(px(((hi[1] - lo[1]) * height).max(line)))
+                    .px_1()
+                    .child(draft.editor.clone())
+            } else {
+                let center = (lo[0] + hi[0]) * 0.5;
+                let width = if connector {
+                    (text.chars().count() as f32 * t.ui_size * 0.62 + 18.).clamp(48., 240.)
+                } else {
+                    ((hi[0] - lo[0]) * self.surface.get().size.width.as_f32()).max(40.)
+                };
+                wrapper
+                    .left(relative(center))
+                    .ml(px(-width / 2.))
+                    .w(px(width))
+                    .top(px((lo[1] + hi[1]) * 0.5 * height))
+                    .mt(px(-14.))
+                    .h(px(28.))
+                    .justify_center()
+                    .when(connector, |s| s.bg(rgb(t.bg)).rounded(px(4.)))
+                    .child(
+                        div()
+                            .relative()
+                            .min_w(px(5.))
+                            .max_w_full()
+                            .h(px(line))
+                            .child(
+                                div()
+                                    .opacity(0.)
+                                    .whitespace_nowrap()
+                                    .text_size(px(font))
+                                    .child(format!("{text} ")),
+                            )
+                            .child(div().absolute().inset_0().child(draft.editor.clone())),
+                    )
+            };
+            panel = panel.child(field);
         }
         panel
     }

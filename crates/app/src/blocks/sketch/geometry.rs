@@ -135,24 +135,70 @@ pub(super) fn grip(stroke: &Stroke, area: Bounds<Pixels>, p: Position) -> Option
         .map(|(i, _)| i)
 }
 
-pub(super) fn target(
-    strokes: &[Stroke],
+// Project onto the nearest outline segment, not a ray to the other object.
+// A start near the center requests an automatic facing edge. Dragging a
+// handle explicitly always chooses a fixed point on the perimeter.
+pub(super) fn attach(
+    line: &mut Stroke,
+    index: usize,
+    shapes: &[Stroke],
     area: Bounds<Pixels>,
     p: Position,
-    exclude: Option<Uuid>,
-) -> Option<Uuid> {
-    strokes
+    automatic: bool,
+    free: bool,
+) {
+    line.bindings[index] = None;
+    line.anchors[index] = None;
+    if free {
+        return;
+    }
+    let mut best = 12.0;
+    let other = line.bindings[1 - index];
+    for shape in shapes
         .iter()
         .rev()
-        .find(|s| {
-            s.bindable()
-                && Some(s.id) != exclude
-                && (hit(s, area, p) || {
-                    let d = boundary(s, area, p) - p;
-                    d.x.as_f32().hypot(d.y.as_f32()) <= 12.
-                })
-        })
-        .map(|s| s.id)
+        .filter(|s| s.bindable() && Some(s.id) != other)
+    {
+        let b = bounds_of(shape, area);
+        if b.size.width < px(1.) || b.size.height < px(1.) {
+            continue;
+        }
+        let local = rotate(p, b.center(), -angle(shape));
+        if !b.dilate(px(12.)).contains(&local) {
+            continue;
+        }
+        let vertices = outline_points(shape, area);
+        let mut closest = p;
+        let mut distance = f32::INFINITY;
+        for (&a, &z) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
+            let delta = z - a;
+            let (dx, dy) = (delta.x.as_f32(), delta.y.as_f32());
+            let v = p - a;
+            let t = ((v.x.as_f32() * dx + v.y.as_f32() * dy) / (dx * dx + dy * dy).max(0.00001))
+                .clamp(0., 1.);
+            let q = a + delta * t;
+            let d = q - p;
+            let length = d.x.as_f32().hypot(d.y.as_f32());
+            if length < distance {
+                distance = length;
+                closest = q;
+            }
+        }
+        let inside = hit(shape, area, p);
+        if distance > best && (!inside || line.bindings[index].is_some()) {
+            continue;
+        }
+        best = distance.min(best);
+        line.bindings[index] = Some(shape.id);
+        line.anchors[index] = if automatic && inside && distance > 14. {
+            None
+        } else {
+            Some(super::super::surface::normalized(
+                b,
+                rotate(closest, b.center(), -angle(shape)),
+            ))
+        };
+    }
 }
 
 // Cast a ray from the center in the object's unrotated coordinate system.
@@ -184,14 +230,32 @@ pub(in crate::blocks) fn sync(strokes: &mut [Stroke], area: Bounds<Pixels>) {
         for j in 0..2 {
             if let Some(shape) = targets[j] {
                 let [x, y] = points[1 - j];
-                let end = targets[1 - j]
-                    .map_or_else(|| project(area, x, y), |s| bounds_of(s, area).center());
-                points[j] = super::super::surface::normalized(area, boundary(shape, area, end));
+                let end = targets[1 - j].map_or_else(
+                    || project(area, x, y),
+                    |s| {
+                        let bounds = bounds_of(s, area);
+                        strokes[i].anchors[1 - j].map_or(bounds.center(), |[u, v]| {
+                            rotate(project(bounds, u, v), bounds.center(), angle(s))
+                        })
+                    },
+                );
+                let point = if let Some([x, y]) = strokes[i].anchors[j] {
+                    let bounds = bounds_of(shape, area);
+                    rotate(project(bounds, x, y), bounds.center(), angle(shape))
+                } else {
+                    boundary(shape, area, end)
+                };
+                points[j] = super::super::surface::normalized(area, point);
             } else {
                 ids[j] = None;
             }
         }
         strokes[i].points.copy_from_slice(&points);
+        for (binding, anchor) in ids.iter().zip(&mut strokes[i].anchors) {
+            if binding.is_none() {
+                *anchor = None;
+            }
+        }
         strokes[i].bindings = ids;
     }
 }
@@ -378,6 +442,7 @@ fn paint_element(stroke: &Stroke, area: Bounds<Pixels>, window: &mut Window) {
 pub(in crate::blocks) fn paint(
     strokes: &[Stroke],
     selected: Option<Uuid>,
+    dragging: bool,
     area: Bounds<Pixels>,
     accent: u32,
     window: &mut Window,
@@ -387,6 +452,31 @@ pub(in crate::blocks) fn paint(
             continue;
         }
         paint_element(stroke, area, window);
+    }
+    if dragging
+        && let Some(link) = selected
+            .and_then(|id| strokes.iter().find(|s| s.id == id))
+            .or_else(|| strokes.last())
+            .filter(|s| s.connector())
+    {
+        for (i, id) in link.bindings.iter().enumerate() {
+            if let Some(shape) = strokes.iter().find(|s| Some(s.id) == *id) {
+                let mut halo = PathBuilder::stroke(px(7.));
+                halo.add_polygon(&outline_points(shape, area), true);
+                if let Ok(path) = halo.build() {
+                    window.paint_path(path, rgb(accent).opacity(0.25));
+                }
+                let [x, y] = link.points[i];
+                let p = project(area, x, y);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(p - point(px(8.), px(8.)), size(px(16.), px(16.))),
+                        rgb(accent).opacity(0.55),
+                    )
+                    .corner_radii(px(8.)),
+                );
+            }
+        }
     }
     if let Some(stroke) = strokes.iter().find(|s| Some(s.id) == selected) {
         let grips = handles(stroke, area);
@@ -431,6 +521,7 @@ mod tests {
             width: 2.,
             style: Default::default(),
             points: vec![[x, 0.2], [x + 0.2, 0.4]],
+            anchors: [None; 2],
             bindings: [None; 2],
             text: "Label".into(),
         };
@@ -461,6 +552,7 @@ mod tests {
     fn transform_uses_page_pixels_and_keeps_anchor_fixed() {
         let area = Bounds::new(point(px(80.), px(-680.)), size(px(800.), px(10_000.)));
         let mut original = Stroke {
+            anchors: [None; 2],
             bindings: [None; 2],
             id: Uuid::new_v4(),
             color: "#123456".into(),
@@ -503,6 +595,7 @@ mod tests {
     fn hit_testing_uses_real_geometry_and_display_scale() {
         let area = Bounds::new(point(px(50.), px(80.)), size(px(300.), px(200.)));
         let mut object = Stroke {
+            anchors: [None; 2],
             bindings: [None; 2],
             id: Uuid::new_v4(),
             color: "#112233".into(),

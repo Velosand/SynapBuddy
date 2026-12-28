@@ -50,6 +50,9 @@ impl Asset {
                 strokes.iter().all(|s| {
                     ids.insert(s.id)
                         && s.valid()
+                        && s.anchors.iter().zip(s.bindings).all(|(anchor, id)| {
+                            anchor.is_none_or(|[x, y]| id.is_some() && unit(x) && unit(y))
+                        })
                         && s.bindings
                             .iter()
                             .flatten()
@@ -203,6 +206,8 @@ impl Shape {
 pub struct Stroke {
     #[serde(default, skip_serializing_if = "unbound")]
     pub bindings: [Option<Uuid>; 2],
+    #[serde(default, skip_serializing_if = "automatic")]
+    pub anchors: [Option<[f32; 2]>; 2],
     pub id: Uuid,
     /// Omitted for freehand strokes to keep existing files compatible.
     #[serde(default, skip_serializing_if = "Shape::is_pen")]
@@ -261,6 +266,9 @@ fn unit(n: f32) -> bool {
     (0.0..=1.0).contains(&n)
 }
 
+fn automatic(a: &[Option<[f32; 2]>; 2]) -> bool {
+    a == &[None; 2]
+}
 fn unbound(b: &[Option<Uuid>; 2]) -> bool {
     b == &[None; 2]
 }
@@ -385,6 +393,7 @@ mod tests {
         };
         let asset = Asset::new(Body::Drawing {
             strokes: vec![Stroke {
+                anchors: [None; 2],
                 bindings: [None; 2],
                 id: Uuid::new_v4(),
                 color: "#FFAA00".into(),
@@ -410,6 +419,7 @@ mod tests {
     fn shape_geometry_and_legacy_freehand_round_trip() {
         let mut asset = Asset::new(Body::Drawing {
             strokes: vec![Stroke {
+                anchors: [None; 2],
                 bindings: [None; 2],
                 id: Uuid::new_v4(),
                 shape: Shape::Pen,
@@ -524,6 +534,7 @@ mod tests {
         a.version = 1;
         a.body = Body::Drawing {
             strokes: vec![Stroke {
+                anchors: [None; 2],
                 bindings: [None; 2],
                 id: Uuid::new_v4(),
                 shape: Shape::Pen,
