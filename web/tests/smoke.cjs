@@ -194,7 +194,9 @@ async function exercise(page) {
   await click([172,440]);
   await checkFile("trash",s=>s.manifest.trash?.includes(first) && s.manifest.active===copy.manifest.active);
   await page.reload();
+  await page.locator("canvas").first().waitFor({ state: "visible" });
   await systemTheme("light");
+  await frames();
   await click([60,818]);
   await shot("trash");
   await click([790,470]);
@@ -268,7 +270,9 @@ async function exercise(page) {
   await checkFile("draw after scrolling", s => shapes(s)[3]?.points[0][1] > 0.08);
   await click([1240,82]);
   await page.reload();
+  await page.locator("canvas").first().waitFor({ state: "visible" });
   await systemTheme("light");
+  await frames();
   await checkFile("page reloaded",s=>shapes(s).length===4);
   await click([500,222]);
   await page.keyboard.type(" edited");
