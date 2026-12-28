@@ -1,5 +1,6 @@
 //! SynapBuddy Markdown (SBM). The text is authoritative. All offsets are UTF-8 bytes.
 //! Rendered text is a projection; edit original ranges rather than serializing this tree.
+pub mod live;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
 use std::ops::Range;
