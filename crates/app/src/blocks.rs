@@ -111,6 +111,13 @@ impl BlockView {
     }
 
     fn save(&mut self, before: Asset, cx: &mut Context<Self>) {
+        if let Some(Asset {
+            body: Body::Drawing { strokes },
+            ..
+        }) = &mut self.asset
+        {
+            sketch::sync(strokes, self.surface.get());
+        }
         let Some(asset) = self.asset.as_ref() else {
             return;
         };
@@ -268,6 +275,7 @@ impl BlockView {
                 if !text.trim().is_empty() {
                     let id = Uuid::new_v4();
                     strokes.push(synapbuddy_core::rich::Stroke {
+                        bindings: [None; 2],
                         id,
                         shape: synapbuddy_core::rich::Shape::Text,
                         points: points.to_vec(),

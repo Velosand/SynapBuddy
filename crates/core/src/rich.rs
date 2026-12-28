@@ -42,7 +42,20 @@ impl Asset {
             (Body::Table(table), "table") => table.valid(),
             (Body::Drawing { strokes }, "drawing") => {
                 let mut ids = HashSet::new();
-                strokes.iter().all(|s| ids.insert(s.id) && s.valid())
+                let targets: HashSet<_> = strokes
+                    .iter()
+                    .filter(|s| s.bindable())
+                    .map(|s| s.id)
+                    .collect();
+                strokes.iter().all(|s| {
+                    ids.insert(s.id)
+                        && s.valid()
+                        && s.bindings
+                            .iter()
+                            .flatten()
+                            .all(|id| s.connector() && targets.contains(id))
+                        && (s.bindings[0].is_none() || s.bindings[0] != s.bindings[1])
+                })
             }
             (Body::Canvas(board), "canvas") => board.valid(),
             _ => false,
@@ -188,6 +201,8 @@ impl Shape {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stroke {
+    #[serde(default, skip_serializing_if = "unbound")]
+    pub bindings: [Option<Uuid>; 2],
     pub id: Uuid,
     /// Omitted for freehand strokes to keep existing files compatible.
     #[serde(default, skip_serializing_if = "Shape::is_pen")]
@@ -246,7 +261,19 @@ fn unit(n: f32) -> bool {
     (0.0..=1.0).contains(&n)
 }
 
+fn unbound(b: &[Option<Uuid>; 2]) -> bool {
+    b == &[None; 2]
+}
 impl Stroke {
+    pub fn connector(&self) -> bool {
+        matches!(self.shape, Shape::Arrow | Shape::Line)
+    }
+    pub fn bindable(&self) -> bool {
+        matches!(
+            self.shape,
+            Shape::Rectangle | Shape::Ellipse | Shape::Diamond
+        )
+    }
     pub fn rgb(&self) -> Option<u32> {
         parse_color(&self.color)
     }
@@ -259,7 +286,7 @@ impl Stroke {
             && (0.5..=64.0).contains(&self.width)
             && !self.points.is_empty()
             && (self.shape == Shape::Pen || self.points.len() == 2)
-            && (self.shape == Shape::Text || self.text.is_empty())
+            && (self.shape != Shape::Pen || self.text.is_empty())
             && self.points.iter().all(|[x, y]| unit(*x) && unit(*y))
     }
 
@@ -358,6 +385,7 @@ mod tests {
         };
         let asset = Asset::new(Body::Drawing {
             strokes: vec![Stroke {
+                bindings: [None; 2],
                 id: Uuid::new_v4(),
                 color: "#FFAA00".into(),
                 width: 2.,
@@ -382,6 +410,7 @@ mod tests {
     fn shape_geometry_and_legacy_freehand_round_trip() {
         let mut asset = Asset::new(Body::Drawing {
             strokes: vec![Stroke {
+                bindings: [None; 2],
                 id: Uuid::new_v4(),
                 shape: Shape::Pen,
                 color: "#FF9933".into(),
@@ -495,6 +524,7 @@ mod tests {
         a.version = 1;
         a.body = Body::Drawing {
             strokes: vec![Stroke {
+                bindings: [None; 2],
                 id: Uuid::new_v4(),
                 shape: Shape::Pen,
                 text: String::new(),

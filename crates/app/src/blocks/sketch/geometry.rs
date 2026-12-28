@@ -122,6 +122,80 @@ pub(super) fn transform(
     }
 }
 
+pub(super) fn grip(stroke: &Stroke, area: Bounds<Pixels>, p: Position) -> Option<usize> {
+    handles(stroke, area)
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let d = *h - p;
+            (i, d.x.as_f32().hypot(d.y.as_f32()))
+        })
+        .filter(|(_, d)| *d < 9.)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+pub(super) fn target(
+    strokes: &[Stroke],
+    area: Bounds<Pixels>,
+    p: Position,
+    exclude: Option<Uuid>,
+) -> Option<Uuid> {
+    strokes
+        .iter()
+        .rev()
+        .find(|s| {
+            s.bindable()
+                && Some(s.id) != exclude
+                && (hit(s, area, p) || {
+                    let d = boundary(s, area, p) - p;
+                    d.x.as_f32().hypot(d.y.as_f32()) <= 12.
+                })
+        })
+        .map(|s| s.id)
+}
+
+// Cast a ray from the center in the object's unrotated coordinate system.
+fn boundary(s: &Stroke, area: Bounds<Pixels>, towards: Position) -> Position {
+    let b = bounds_of(s, area);
+    let center = b.center();
+    let delta = rotate(towards, center, -angle(s)) - center;
+    let x = delta.x.as_f32().abs() / (b.size.width.as_f32() / 2.).max(0.01);
+    let y = delta.y.as_f32().abs() / (b.size.height.as_f32() / 2.).max(0.01);
+    let scale = match s.shape {
+        Shape::Ellipse => x.hypot(y),
+        Shape::Diamond => x + y,
+        _ => x.max(y),
+    };
+    rotate(center + delta * (1. / scale.max(0.001)), center, angle(s))
+}
+
+pub(in crate::blocks) fn sync(strokes: &mut [Stroke], area: Bounds<Pixels>) {
+    if area.size.width <= px(0.) || area.size.height <= px(0.) {
+        return;
+    }
+    for i in 0..strokes.len() {
+        if strokes[i].bindings == [None; 2] {
+            continue;
+        }
+        let mut points = [strokes[i].points[0], strokes[i].points[1]];
+        let mut ids = strokes[i].bindings;
+        let targets = ids.map(|id| strokes.iter().find(|s| Some(s.id) == id && s.bindable()));
+        for j in 0..2 {
+            if let Some(shape) = targets[j] {
+                let [x, y] = points[1 - j];
+                let end = targets[1 - j]
+                    .map_or_else(|| project(area, x, y), |s| bounds_of(s, area).center());
+                points[j] = super::super::surface::normalized(area, boundary(shape, area, end));
+            } else {
+                ids[j] = None;
+            }
+        }
+        strokes[i].points.copy_from_slice(&points);
+        strokes[i].bindings = ids;
+    }
+}
+
 fn near_segment(pos: Position, a: Position, b: Position, tolerance: f32) -> bool {
     let d = b - a;
     let u = pos - a;
@@ -134,6 +208,15 @@ fn near_segment(pos: Position, a: Position, b: Position, tolerance: f32) -> bool
 pub(super) fn hit(stroke: &Stroke, area: Bounds<Pixels>, p: Position) -> bool {
     let p = rotate(p, bounds_of(stroke, area).center(), -angle(stroke));
     let slop = 5. + stroke.width / 2.;
+    if stroke.connector() && !stroke.text.is_empty() {
+        let d = p - bounds_of(stroke, area).center();
+        if d.y.as_f32().abs() <= 14.
+            && d.x.as_f32().abs()
+                <= (stroke.text.chars().count() as f32 * 4.4 + 9.).clamp(24., 120.)
+        {
+            return true;
+        }
+    }
     if matches!(stroke.shape, Shape::Pen | Shape::Line | Shape::Arrow) {
         let mut start = project(area, stroke.points[0][0], stroke.points[0][1]);
         return stroke.points.iter().any(|&[x, y]| {
@@ -300,6 +383,9 @@ pub(in crate::blocks) fn paint(
     window: &mut Window,
 ) {
     for stroke in strokes {
+        if stroke.shape != Shape::Pen && stroke.points[0] == stroke.points[1] {
+            continue;
+        }
         paint_element(stroke, area, window);
     }
     if let Some(stroke) = strokes.iter().find(|s| Some(s.id) == selected) {
@@ -321,11 +407,12 @@ pub(in crate::blocks) fn paint(
             }
         }
         for (i, p) in grips.into_iter().enumerate() {
-            let radius = if i == 8 { px(5.) } else { px(4.) };
+            let linked = stroke.connector() && stroke.bindings[i].is_some();
+            let radius = if i == 8 || linked { px(5.) } else { px(4.) };
             let dim = size(radius * 2., radius * 2.);
             window.paint_quad(
                 fill(Bounds::new(p - point(radius, radius), dim), rgb(accent))
-                    .corner_radii(if i == 8 { radius } else { px(2.) }),
+                    .corner_radii(if i == 8 || linked { radius } else { px(2.) }),
             );
         }
     }
@@ -335,9 +422,46 @@ pub(in crate::blocks) fn paint(
 mod tests {
     use super::*;
     #[test]
+    fn connector_tracks_shape_transforms_and_detaches_after_delete() {
+        let area = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        let object = |shape, x| Stroke {
+            shape,
+            id: Uuid::new_v4(),
+            color: "#543210".into(),
+            width: 2.,
+            style: Default::default(),
+            points: vec![[x, 0.2], [x + 0.2, 0.4]],
+            bindings: [None; 2],
+            text: "Label".into(),
+        };
+        let mut objects = vec![
+            object(Shape::Rectangle, 0.1),
+            object(Shape::Ellipse, 0.7),
+            object(Shape::Arrow, 0.3),
+        ];
+        objects[2].bindings = [Some(objects[0].id), Some(objects[1].id)];
+        sync(&mut objects, area);
+        let old = objects[2].points.clone();
+        assert!((old[0][0] - 0.3).abs() < 0.0001 && (old[1][0] - 0.7).abs() < 0.0001);
+        objects[0].style.rotation = 0.4;
+        objects[0].translate([0., 0.3]);
+        sync(&mut objects, area);
+        let pts = objects[2].points.clone();
+        for i in 0..2 {
+            assert_ne!(pts[i], old[i]);
+            assert!(hit(&objects[i], area, project(area, pts[i][0], pts[i][1])));
+        }
+        objects.remove(0);
+        sync(&mut objects, area);
+        assert_eq!(objects[1].bindings, [None, Some(objects[0].id)]);
+        assert_eq!(objects[1].points[0], pts[0]);
+    }
+
+    #[test]
     fn transform_uses_page_pixels_and_keeps_anchor_fixed() {
         let area = Bounds::new(point(px(80.), px(-680.)), size(px(800.), px(10_000.)));
         let mut original = Stroke {
+            bindings: [None; 2],
             id: Uuid::new_v4(),
             color: "#123456".into(),
             width: 2.,
@@ -379,6 +503,7 @@ mod tests {
     fn hit_testing_uses_real_geometry_and_display_scale() {
         let area = Bounds::new(point(px(50.), px(80.)), size(px(300.), px(200.)));
         let mut object = Stroke {
+            bindings: [None; 2],
             id: Uuid::new_v4(),
             color: "#112233".into(),
             width: 2.,

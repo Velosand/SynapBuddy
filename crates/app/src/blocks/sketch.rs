@@ -3,7 +3,7 @@
 mod geometry;
 use super::{BlockView, PAGE_HEIGHT, Target, surface::normalized};
 use crate::design::{Theme, button, column, control, icon, row, theme, tr};
-pub(super) use geometry::paint;
+pub(super) use geometry::{paint, sync};
 use gpui::{
     Bounds, Context, CursorStyle, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Stateful, Window, div, prelude::*, px, relative, rgb,
@@ -49,6 +49,7 @@ pub(super) struct Sketch {
     pub(super) ink: Option<u32>,
     width: f32,
     handle: Option<usize>,
+    cursor: CursorStyle,
 }
 
 impl Sketch {
@@ -61,6 +62,7 @@ impl Sketch {
             ink: None,
             width: 3.,
             handle: None,
+            cursor: CursorStyle::Arrow,
         }
     }
 
@@ -107,13 +109,22 @@ impl Sketch {
                     next = normalized(area, origin + gpui::point(px(x), px(y)));
                 }
                 stroke.points[1] = next;
+                if stroke.connector() {
+                    stroke.bindings[0] = geometry::target(start, area, origin, None);
+                    stroke.bindings[1] = geometry::target(start, area, pos, stroke.bindings[0]);
+                }
             }
         } else if let Some(i) = start.iter().position(|s| Some(s.id) == selected) {
             let stroke = &mut strokes[i];
             if let Some(index) = self.handle {
                 geometry::transform(stroke, &start[i], area, index, pos);
+                if stroke.connector() {
+                    stroke.bindings[index] =
+                        geometry::target(start, area, pos, stroke.bindings[1 - index]);
+                }
             } else {
                 let [x, y] = normalized(area, origin);
+                stroke.bindings = [None; 2];
                 stroke.points.clone_from(&start[i].points);
                 stroke.translate([next[0] - x, next[1] - y]);
             }
@@ -154,6 +165,45 @@ fn tool_button(key: &'static str, t: &Theme, cx: &Context<BlockView>) -> Statefu
 }
 
 impl BlockView {
+    pub(super) fn hover_sketch(&mut self, pos: Position, cx: &mut Context<Self>) {
+        if self.sketch.tool.is_some() {
+            return;
+        }
+        let area = self.surface.get();
+        let selected = self.strokes().iter().find(|s| Some(s.id) == self.selected);
+        let grip = selected.and_then(|s| geometry::grip(s, area, pos));
+        let cursor = match grip {
+            Some(8) => CursorStyle::Crosshair,
+            Some(i) => {
+                let s = selected.unwrap();
+                let p = geometry::handles(s, area)[i];
+                let (lo, hi) = s.extents();
+                let d =
+                    p - super::surface::project(area, (lo[0] + hi[0]) / 2., (lo[1] + hi[1]) / 2.);
+                match ((d.y.as_f32().atan2(d.x.as_f32()) / std::f32::consts::FRAC_PI_4).round()
+                    as i32)
+                    .rem_euclid(4)
+                {
+                    0 => CursorStyle::ResizeLeftRight,
+                    2 => CursorStyle::ResizeUpDown,
+                    // GPUI 0.3 maps the two CSS diagonals in reverse.
+                    1 if cfg!(target_family = "wasm") => CursorStyle::ResizeUpRightDownLeft,
+                    1 => CursorStyle::ResizeUpLeftDownRight,
+                    _ if cfg!(target_family = "wasm") => CursorStyle::ResizeUpLeftDownRight,
+                    _ => CursorStyle::ResizeUpRightDownLeft,
+                }
+            }
+            None if self.strokes().iter().any(|s| geometry::hit(s, area, pos)) => {
+                CursorStyle::OpenHand
+            }
+            _ => CursorStyle::Arrow,
+        };
+        if self.sketch.cursor != cursor {
+            self.sketch.cursor = cursor;
+            cx.notify();
+        }
+    }
+
     fn sketch_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.is_some() || self.drag.is_some() {
             return;
@@ -177,9 +227,9 @@ impl BlockView {
             self.selected = None;
             let mut points = vec![pos];
             if shape != Shape::Pen {
-                // A click without dragging creates a useful object.
-                let end = default_endpoint(pos, shape, area.size);
+                // Only a text box has an initial size.
                 if shape == Shape::Text {
+                    let end = default_endpoint(pos, shape, area.size);
                     self.sketch.tool = None;
                     self.start_edit(
                         Target::NewLabel {
@@ -192,9 +242,10 @@ impl BlockView {
                     );
                     return;
                 }
-                points.push(end);
+                points.push(pos);
             }
             strokes.push(Stroke {
+                bindings: [None; 2],
                 id,
                 text: String::new(),
                 shape,
@@ -206,16 +257,7 @@ impl BlockView {
         } else {
             // Prefer a selected object's handles to any overlapping shapes.
             if let Some(s) = strokes.iter().find(|s| Some(s.id) == self.selected) {
-                self.sketch.handle = geometry::handles(s, area)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let delta = *p - e.position;
-                        (i, delta.x.as_f32().hypot(delta.y.as_f32()))
-                    })
-                    .filter(|(_, d)| *d < 9.)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(i, _)| i);
+                self.sketch.handle = geometry::grip(s, area, e.position);
             }
             if self.sketch.handle.is_none() {
                 let Some(stroke) = strokes
@@ -232,12 +274,15 @@ impl BlockView {
                 self.sketch.width = stroke.width;
                 self.sketch.style = stroke.style.clone();
                 self.sketch.style.rotation = 0.;
-                if stroke.shape == Shape::Text && e.click_count >= 2 {
+                if stroke.shape != Shape::Pen && e.click_count >= 2 {
                     let id = stroke.id;
                     self.start_edit(Target::Label(id), window, cx);
                     return;
                 }
             }
+        }
+        if self.sketch.tool.is_none() && self.sketch.handle.is_none() {
+            self.sketch.cursor = CursorStyle::ClosedHand;
         }
         self.drag = Some((e.position, before));
         cx.notify();
@@ -275,9 +320,12 @@ impl BlockView {
                 let amount = if mods.shift { 10. } else { 1. };
                 let bounds = self.surface.get();
                 let delta = nudge(bounds.size, e.keystroke.key.as_str(), amount);
-                self.update_selected(cx, |s| s.translate(delta));
+                self.update_selected(cx, |s| {
+                    s.bindings = [None; 2];
+                    s.translate(delta)
+                });
             }
-            "enter" if self.selected_shape() == Some(Shape::Text) => {
+            "enter" if self.selected_shape().is_some_and(|s| s != Shape::Pen) => {
                 if let Some(id) = self.selected {
                     self.start_edit(Target::Label(id), window, cx);
                 }
@@ -363,6 +411,7 @@ impl BlockView {
             return;
         };
         item.id = Uuid::new_v4();
+        item.bindings = [None; 2];
         let size = self.surface.get().size;
         let delta = |extent: f32, last: f32| {
             let v = 18. / extent.max(1.);
@@ -677,7 +726,7 @@ impl BlockView {
                     this.duplicate(cx);
                 })),
         );
-        if self.selected_shape() == Some(Shape::Text) {
+        if self.selected_shape().is_some_and(|s| s != Shape::Pen) {
             actions = actions.child(
                 tool_button("block-edit", t, cx)
                     .child(icon("drawing", t.ink))
@@ -773,20 +822,46 @@ impl BlockView {
             s.block_mouse_except_scroll()
                 .track_focus(&self.sketch.focus)
                 .cursor(if self.sketch.tool.is_none() {
-                    CursorStyle::Arrow
+                    self.sketch.cursor
                 } else {
                     CursorStyle::Crosshair
                 })
                 .on_key_down(cx.listener(Self::sketch_key))
                 .on_mouse_down(MouseButton::Left, cx.listener(Self::sketch_down))
         });
-        for label in strokes.iter().filter(|s| s.shape == Shape::Text) {
+        for label in strokes.iter().filter(|s| !s.text.is_empty()) {
             let ([x, y], [u, v]) = label.extents();
             let height = if self.sketch.page.is_some() {
                 PAGE_HEIGHT
             } else {
                 288.
             };
+            if label.shape != Shape::Text {
+                let connector = label.connector();
+                let w =
+                    (label.text.chars().count() as f32 * t.ui_size * 0.62 + 18.).clamp(48., 240.);
+                panel = panel.child(
+                    row()
+                        .absolute()
+                        .map(|s| {
+                            if connector {
+                                s.left(relative((x + u) * 0.5)).ml(px(-w / 2.)).w(px(w))
+                            } else {
+                                s.left(relative(x)).w(relative(u - x)).px_1()
+                            }
+                        })
+                        .top(px((y + v) * 0.5 * height))
+                        .mt(px(-14.))
+                        .h(px(28.))
+                        .justify_center()
+                        .text_size(px(t.ui_size))
+                        .text_color(rgb(label.rgb().expect("validated color")))
+                        .opacity(label.style.opacity)
+                        .when(connector, |s| s.bg(rgb(t.bg)).rounded(px(4.)))
+                        .child(div().truncate().child(label.text.clone())),
+                );
+                continue;
+            }
             let font_size = ((v - y) * height / 44. * (t.ui_size + label.width)).clamp(9., 96.);
             panel = panel.child(
                 div()

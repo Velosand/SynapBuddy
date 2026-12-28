@@ -84,7 +84,27 @@ impl BlockView {
                         if page.is_some() {
                             geometry.size.height = px(PAGE_HEIGHT);
                         }
-                        dims.set(geometry);
+                        if dims.replace(geometry).size != geometry.size
+                            && let Some(Asset {
+                                body: Body::Drawing { strokes },
+                                ..
+                            }) = parent.read(cx).asset.as_ref()
+                            && strokes.iter().any(|s| s.bindings != [None; 2])
+                        {
+                            let view = parent.downgrade();
+                            window.on_next_frame(move |_, cx| {
+                                let _ = view.update(cx, |v, cx| {
+                                    if let Some(Asset {
+                                        body: Body::Drawing { strokes },
+                                        ..
+                                    }) = &mut v.asset
+                                    {
+                                        super::sketch::sync(strokes, v.surface.get());
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
                         if page.is_none() {
                             for ix in 0..(area.size.width.as_f32() / 22.) as usize {
                                 for iy in 0..(area.size.height.as_f32() / 22.) as usize {
@@ -126,6 +146,7 @@ impl BlockView {
 
     fn pointer_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some((origin, before)) = &self.drag else {
+            self.hover_sketch(e.position, cx);
             return;
         };
         if !e.dragging() {
@@ -137,6 +158,7 @@ impl BlockView {
             (Body::Drawing { strokes }, Body::Drawing { strokes: start }) => {
                 self.sketch
                     .drag(strokes, start, self.selected, bounds, *origin, e);
+                super::sketch::sync(strokes, bounds);
             }
             (Body::Canvas(board), Body::Canvas(start)) => {
                 let Some(index) = board.cards.iter().position(|c| Some(c.id) == self.selected)
@@ -155,18 +177,27 @@ impl BlockView {
         cx.notify();
     }
 
-    fn pointer_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn pointer_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A gesture is one undo step and one disk write, regardless of pointer frequency.
-        if let Some((_, before)) = self.drag.take() {
+        if let Some((origin, before)) = self.drag.take() {
             if let Some(Asset {
                 body: Body::Drawing { strokes },
                 ..
             }) = &self.asset
                 && self.sketch.should_select()
             {
+                let d = event.position - origin;
+                if d.x.as_f32().hypot(d.y.as_f32()) < 3.
+                    || strokes.last().is_some_and(|s| s.points[0] == s.points[1])
+                {
+                    self.asset = Some(before);
+                    cx.notify();
+                    return;
+                }
                 self.selected = strokes.last().map(|s| s.id);
                 self.sketch.after_draw();
             }
+            self.hover_sketch(event.position, cx);
             self.save(before, cx);
         }
     }
