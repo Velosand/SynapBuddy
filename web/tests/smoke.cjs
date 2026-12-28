@@ -27,14 +27,14 @@ const ui = {
   previous: [97, 267],
   live: [1176, 29],
   source: [1231, 29],
-  table: [1040, 82],
-  drawing: [1120, 82],
-  canvas: [1222, 82],
-  cell: [472, 342],
+  table: [272, 230],
+  drawing: [272, 176],
+  canvas: [272, 270],
+  cell: [472, 366],
   penDown: [495, 420],
   penUp: [770, 337],
-  cardStart: [529, 366],
-  cardEnd: [651, 476],
+  cardStart: [555, 391],
+  cardEnd: [677, 501],
 };
 const trace = process.argv.includes("--trace");
 
@@ -204,7 +204,7 @@ async function exercise(page) {
   await page.keyboard.press("Enter");
   await page.keyboard.type("Second", {delay: 15});
   await frames();
-  await click([382,145]);
+  await click([408,145]);
   await checkFile("checkbox and list continuation",s=>s.note.endsWith("- [x] First\n- [ ] Second"));
   await shot("checklist");
 
@@ -226,22 +226,54 @@ async function exercise(page) {
   await checkFile("saved cell", s => s.assets[table].rows[0].values.text === "Plan");
   await shot("table-saved");
 
-  const drawing = await insert("drawing");
+  const owner = await create();
+  await page.keyboard.type("Project map", {delay: 15});
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Body text", {delay: 15});
+  const plain = await checkFile("plain title", s => s.note.endsWith("Project map\nBody text"));
+  const drawing = "drawings/page-" + owner + ".drawing.json";
+  await shot("title");
+  await click(ui.drawing);
+  await page.keyboard.press("p");
   await drag(ui.penDown, ui.penUp);
-  await checkFile("freehand stroke", s => s.assets[drawing].strokes[0]?.points.length >= 2);
-  await click([469,259]);
-  await drag([510,385],[681,500]);
-  await click([613,259]);
-  await drag([685,400],[840,480]);
-  await checkFile("shapes",s=>s.assets[drawing].strokes[1]?.shape==="rectangle" && s.assets[drawing].strokes[2]?.shape==="arrow");
-  await click([398,259]);
-  await drag([515,392],[545,422]);
-  await checkFile("moved shape",s=>s.assets[drawing].strokes[1].points[0][0]>0.20);
+  await checkFile("page freehand", s => s.assets[drawing]?.strokes[0]?.points.length >= 2);
+  await page.keyboard.press("r");
+  await drag([427,305], [645,435]);
+  const shapes = s => s.assets[drawing].strokes;
+  await checkFile("page rectangle", s => shapes(s)[1]?.shape === "rectangle");
+  await click([1118,262]);
+  await click([1187,329]);
+  await click([1147,328]);
+  await click([1127,396]);
+  await drag([535,280],[582,287]);
+  await checkFile("styled shape", s => {
+    const style = shapes(s)[1].style;
+    return style?.fill && style.hatch && style.dashed && style.opacity === 0.75 && style.rotation > 0.2;
+  });
+  await drag([523,359],[573,409]);
+  await checkFile("moved shape", s => shapes(s)[1].points[0][0]>0.17);
+  await page.keyboard.press("Control+d");
+  await checkFile("duplicate shape", s => shapes(s).length===3);
   await page.keyboard.press("Delete");
-  await checkFile("removed shape",s=>s.assets[drawing].strokes.length===2);
+  await checkFile("removed shape", s => shapes(s).length===2);
   await page.keyboard.press("Control+z");
-  await checkFile("undo drawing",s=>s.assets[drawing].strokes.length===3);
+  const drawn = await checkFile("undo drawing", s => shapes(s).length===3);
+  assert.equal(plain.note,drawn.note,"The drawing changed the note body");
   await shot("drawing-saved");
+  await page.mouse.move(660,500);
+  await page.mouse.wheel(0,855);
+  await frames();
+  await page.keyboard.press("o");
+  await drag([450,300],[600,450]);
+  await checkFile("draw after scrolling", s => shapes(s)[3]?.points[0][1] > 0.08);
+  await click([1240,82]);
+  await page.reload();
+  await systemTheme("light");
+  await checkFile("page reloaded",s=>shapes(s).length===4);
+  await click([500,222]);
+  await page.keyboard.type(" edited");
+  await checkFile("type through page",s=>s.note.endsWith("Body text edited"));
+  await shot("paper");
 
   const canvas = await insert("canvas");
   const oldCard = (await snapshot()).assets[canvas].cards[0];

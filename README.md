@@ -24,7 +24,9 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Stop with Ctrl+C and run ag
 
 - **Live** opens by default. Write directly in the rendered page, select words to style them, or toggle bold before typing. Click a checklist box to change it. Enter continues a list, and Enter on an empty item leaves it.
 - **Source** shows the underlying Markdown with syntax highlighting. Switch views without losing the text undo stack. The workspace maintains the metadata header separately.
-- **Table**, **Drawing** and **Canvas** insert a component below the current line or replace a selection. Use Done or Enter to confirm a cell or card edit. Drawing tools include freehand, rectangles, ellipses, diamonds, lines, arrows and text. Select an object to move, resize, recolor or remove it. See [block controls](docs/blocks.md).
+- **Title** uses the first line of ordinary text in Live. A horizontal rule separates it from the body without inserting extra Markdown. Press Enter to start the body.
+- **Draw on page** is the pencil in the vertical toolbox. Sketch across text and empty space, then select an object to move, resize, rotate, duplicate, reorder or style it. Use Properties for stroke, fill, hatching, width, dashes and opacity. Press Done or choose the text tool to write through the drawing. Ctrl/Cmd+Shift+D switches between drawing and writing.
+- **Table** and **Canvas** are also in the vertical toolbox. They insert a component below the current line or replace a selection. Use Done or Enter to confirm a cell or card edit. Previous embedded drawings stay editable. See [drawing and block controls](docs/blocks.md).
 - **Notes** supports right-click and the three-dot menu. Rename with F2, duplicate a note with independent component files, copy Markdown or move a note to Trash. Restore it from the sidebar, even after restarting.
 - **Settings** follows system light and dark appearance by default. Choose a fixed appearance, apply custom theme JSON, switch languages between English and Polish, reload external changes, or copy and import a workspace bundle.
 - Use Ctrl on Windows/Linux or Command on macOS with N for a new note, F for search, comma for settings, B and I for emphasis, Z for undo and Shift+Z for redo. F11 toggles desktop fullscreen. Browsers can reserve shortcuts. Buttons provide access to the editor commands.
@@ -39,7 +41,7 @@ Desktop and browser stores are independent. Use Settings → Export and copy the
 
 ## Scope of this build
 
-This is an early foundation for small notebooks. Text and component changes save synchronously. Each document is an individual Markdown file tracked by a manifest. External edits require Reload. The canvas is bounded, history is in memory, and unsupported extensions remain inert. Cloud sync, accounts, collaborative editing, executable plugins, CLI and MCP tools are future work.
+This is an early foundation for small notebooks. Text and component changes save synchronously. Each document is an individual Markdown file tracked by a manifest. External edits require Reload. Drawings span the note width and up to 10,000 logical pixels vertically. Objects stay at page coordinates when the text changes. A drawing is stored separately and travels with the workspace bundle. Undo history is in memory. Cloud sync, executable plugins, CLI and MCP tools are future work.
 
 ## Documentation
 

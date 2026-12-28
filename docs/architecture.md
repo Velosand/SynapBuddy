@@ -23,6 +23,8 @@ Live and Source share one Markdown buffer, source offsets and undo stack. The [l
 
 An editor change updates the model and revision, then storage checks the prior file contents and saves the changed document. Rich components emit a separate JSON update. A drag is one gesture. A sidecar edit leaves its Markdown reference intact. The first instance of a repeated asset in a page is interactive and later references display its path. New assets are written before their references. Removing a reference keeps the asset for other documents.
 
+The [page drawing controller](../crates/app/src/workspace/ink.rs) mounts a transparent drawing layer above the scrollable Live page. The toolbox and inspector stay fixed. In writing mode the layer passes pointer input through. Artwork uses normalized horizontal positions and a fixed vertical reference. Objects do not follow individual paragraphs during text reflow. The optional [per-note drawing file](workspace.md) is independent of the body and is included in transfers.
+
 The manifest tracks membership and the active note. Import validates IDs, sidecars and references before adding documents. The manifest is written last. Current storage uses synchronous I/O and loads all documents into memory. See [persistence and recovery](workspace.md) for constraints. Future indexing and background writes must preserve external edits and report errors before treating changes as durable.
 
 ## Public and private ownership
