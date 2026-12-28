@@ -1,6 +1,7 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod blocks;
 mod design;
 mod editor;
 mod storage;
@@ -27,6 +28,8 @@ fn start(app: Application) {
         let fonts = [
             include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf").as_slice(),
             include_bytes!("../../../assets/fonts/IBMPlexSans-SemiBold.ttf").as_slice(),
+            include_bytes!("../../../assets/fonts/IBMPlexSans-Italic.ttf").as_slice(),
+            include_bytes!("../../../assets/fonts/IBMPlexSans-SemiBoldItalic.ttf").as_slice(),
         ];
         cx.text_system()
             .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())

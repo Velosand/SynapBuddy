@@ -257,6 +257,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn examples_in_the_public_spec_round_trip() {
+        let docs = include_str!("../../../docs/blocks.md").replace("\r\n", "\n");
+        let examples: Vec<_> = docs
+            .split("```json\n")
+            .skip(1)
+            .map(|s| s.split_once("\n```").unwrap().0)
+            .collect();
+        assert_eq!(examples.len(), 3);
+        for (kind, raw) in ["table", "drawing", "canvas"].into_iter().zip(examples) {
+            let asset = Asset::decode(kind, raw).expect("documented JSON");
+            assert_eq!(Asset::decode(kind, &asset.encode()), Some(asset));
+        }
+    }
+
+    #[test]
+    fn malformed_table_cannot_be_edited() {
+        let mut table = Table::default();
+        table.add_column(ColumnKind::Text, "Task".into());
+        table.add_row();
+        assert!(table.set_cell(0, 0, "Plan"));
+        let duplicate = table.rows[0].clone();
+        table.rows.push(duplicate);
+        assert!(!table.valid());
+        table.rows.pop();
+        table.columns[0].kind = ColumnKind::Number;
+        assert!(!table.valid());
+        table.columns[0].id = "other".into();
+        assert!(!table.valid());
+        table.rows[0].values.clear();
+        assert!(table.valid());
+        table.columns.push(table.columns[0].clone());
+        assert!(!table.valid());
+    }
+
+    #[test]
     fn typed_cells_and_stable_keys_survive_rename_and_roundtrip() {
         let mut table = Table::default();
         table.add_column(ColumnKind::Number, "Price".into());
