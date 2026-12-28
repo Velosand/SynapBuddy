@@ -93,9 +93,13 @@ Click a header to rename or remove it. Select a cell to edit it, or click a chec
 }
 ```
 
-Choose the pencil in the Live view rail to draw directly on the note. Click Properties to hide or reopen the inspector. Use the + swatches to enter a six-digit hexadecimal color. Done or the text tool returns to typing. On a page with existing artwork the first tool is Select. Previous embedded drawings keep their own surface. Choose a tool, color and stroke weight, then drag. A click without dragging places a dot or a default-sized shape. Hold Shift while drawing to constrain proportions or snap a line to 45-degree increments. For a label, click its location, type your text and confirm with Enter or **Done**. Hover over the tool icons for their names.
+Choose the pencil in the Live view rail to draw directly on the note. Click Properties to hide or reopen the inspector. Use the + swatches to enter a six-digit hexadecimal color. Done or the text tool returns to typing. On a page with existing artwork the first tool is Select. Previous embedded drawings keep their own surface. Choose a tool, color and stroke weight, then drag. Press and drag to size shapes and connectors from the pointer. A click without dragging leaves no shape. The pen can still place a dot. Hold Shift while drawing to constrain proportions or snap a line to 45-degree increments. For a label, click its location, type your text and confirm with Enter or **Done**. Hover over the tool icons for their names.
 
 Use the pointer to select or drag an object. Drag a corner or edge to resize it, including a freehand path. The detached round handle rotates shapes and paths. Drag either endpoint of a line or arrow to resize and turn it. Labels stay upright and their font scales with box height. Double-click a label in selection mode to edit it. Change stroke color, width, opacity, dash style or closed-shape fill with an object selected. Unselected tools retain their current style for the next object.
+
+Double-click a rectangle, ellipse, diamond, line or arrow with the selection tool to edit its label. Confirm with Enter or Done. Clear the field to remove the label. Shape labels stay centered and connector labels follow the midpoint.
+
+Start or finish a line or arrow inside or within 12 logical pixels of a rectangle, diamond or ellipse to bind that endpoint. The connector meets the perimeter along the direction toward its other end. Drag an endpoint onto another shape to rebind it or into empty space to detach. Moving or nudging the entire connector detaches both ends. Removing a target leaves its endpoint in place. Undo restores the previous bindings. The optional JSON field `bindings` is an ordered pair of target UUIDs or nulls, scoped to a single drawing. Both ends cannot target the same object. Unbound connectors omit the field. The optional `text` field holds the label on any non-pen object.
 
 With drawing focus, use V for selection, P for pen, R for rectangle, O for ellipse, D for diamond, L for line, A for arrow and T for text. Arrow keys move a selection one pixel or ten with Shift. Ctrl/Cmd+D duplicates it. Use [ and ] to move one layer at a time, or hold Shift to move to an extreme. Delete removes a selection. Escape cancels a drag or deselects. Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo. Browser shortcuts may take precedence.
 
@@ -135,4 +139,4 @@ Each card has a unique UUID. The `x` and `y` coordinates run from 0 to 1 across 
 
 ## Scope
 
-These are local datasets, vector drawings and bounded boards. Commit text with **Done** before closing. Save a copy before making large external changes. Version 1 has no formulas, alternate database views, shape recognition, automatic arrow binding, infinite scrolling canvas, cloud conflict merging or persistent block history.
+These are local datasets, vector drawings and bounded boards. Commit text with **Done** before closing. Save a copy before making large external changes. Version 1 has no formulas, alternate database views, shape recognition, infinite scrolling canvas, cloud conflict merging or persistent block history.

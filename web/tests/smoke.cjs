@@ -279,6 +279,42 @@ async function exercise(page) {
   await checkFile("type through page",s=>s.note.endsWith("Body text edited"));
   await shot("paper");
 
+  const diagram = "drawings/page-" + await create() + ".drawing.json";
+  const objects = s => s.assets[diagram]?.strokes || [];
+  const label = async (x,y,text) => {
+    await page.mouse.dblclick(x,y);
+    await frames();
+    await page.keyboard.type(text,{delay:20});
+    await page.keyboard.press("Enter");
+    await frames();
+  };
+  await click(ui.drawing);
+  await page.keyboard.press("r");
+  await click([428,360]);
+  assert.equal(objects(await snapshot()).length,0,"Click created an unwanted default rectangle");
+  await drag([400,300],[550,400]);
+  for(const [x,y,cursor] of [[475,350,"grab"],[550,400,"nwse-resize"]]){
+    await page.mouse.move(x,y);
+    await waitFor(cursor,async()=>await page.locator("canvas").first().evaluate(c=>getComputedStyle(c).cursor)===cursor);
+  }
+  await label(475,350,"First");
+  await page.keyboard.press("o");
+  await drag([780,300],[930,400]);
+  await page.keyboard.press("a");
+  await drag([480,350],[859,350]);
+  await label(665,350,"next");
+  const bound = await checkFile("labels and bound arrow",s=>objects(s)[0]?.text==="First" && objects(s)[2]?.text==="next");
+  const [box,ellipse,arrow]=objects(bound);
+  assert.deepEqual(arrow.bindings,[box.id,ellipse.id]);
+  await page.reload();
+  await page.locator("canvas").first().waitFor({state:"visible"});
+  await systemTheme("light");
+  await frames();
+  await click(ui.drawing);
+  await drag([475,350],[495,500]);
+  await checkFile("attached after reload",s=>objects(s)[2].points[0][1]>0.034);
+  await shot("connected");
+
   const canvas = await insert("canvas");
   const oldCard = (await snapshot()).assets[canvas].cards[0];
   await drag(ui.cardStart, ui.cardEnd);
