@@ -1,11 +1,11 @@
-use super::{BlockView, Target};
+use super::{BlockView, PAGE_HEIGHT, Target};
 use crate::design::{Theme, button, row, tr};
 use gpui::{
     Bounds, Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathBuilder, Pixels, Point, Window, canvas, div, fill, point, prelude::*, px, relative, rgb,
     size,
 };
-use synapbuddy_core::rich::{Board, Body, Card};
+use synapbuddy_core::rich::{Asset, Board, Body, Card};
 use uuid::Uuid;
 
 const CARD_W: f32 = 0.30;
@@ -58,35 +58,58 @@ impl BlockView {
         let parent = cx.entity();
         let dims = self.surface.clone();
         let (grid, accent) = (t.border, t.accent);
+        let page = self.sketch.page;
+        let interactive = page != Some(false);
         div()
             .relative()
             .w_full()
-            .h(px(HEIGHT))
+            .map(|s| {
+                if page.is_some() {
+                    s.h_full()
+                } else {
+                    s.h(px(HEIGHT))
+                }
+            })
             .overflow_hidden()
-            .on_mouse_move(cx.listener(Self::pointer_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::pointer_up))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pointer_up))
+            .when(interactive, |s| {
+                s.on_mouse_move(cx.listener(Self::pointer_move))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::pointer_up))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pointer_up))
+            })
             .child(
                 canvas(
                     |_, _, _| (),
                     move |area, _, window, cx| {
-                        dims.set(area);
-                        for ix in 0..(area.size.width.as_f32() / 22.) as usize {
-                            for iy in 0..(area.size.height.as_f32() / 22.) as usize {
-                                let pos = area.origin
-                                    + point(px(11. + ix as f32 * 22.), px(11. + iy as f32 * 22.));
-                                window.paint_quad(fill(
-                                    Bounds::new(pos, size(px(1.5), px(1.5))),
-                                    rgb(grid),
-                                ));
+                        let mut geometry = area;
+                        if page.is_some() {
+                            geometry.size.height = px(PAGE_HEIGHT);
+                        }
+                        dims.set(geometry);
+                        if page.is_none() {
+                            for ix in 0..(area.size.width.as_f32() / 22.) as usize {
+                                for iy in 0..(area.size.height.as_f32() / 22.) as usize {
+                                    let pos = area.origin
+                                        + point(
+                                            px(11. + ix as f32 * 22.),
+                                            px(11. + iy as f32 * 22.),
+                                        );
+                                    window.paint_quad(fill(
+                                        Bounds::new(pos, size(px(1.5), px(1.5))),
+                                        rgb(grid),
+                                    ));
+                                }
                             }
                         }
                         if let Some(asset) = parent.read(cx).asset.as_ref() {
                             match &asset.body {
                                 Body::Drawing { strokes } => super::sketch::paint(
                                     strokes,
-                                    parent.read(cx).selected,
-                                    area,
+                                    if interactive {
+                                        parent.read(cx).selected
+                                    } else {
+                                        None
+                                    },
+                                    geometry,
                                     accent,
                                     window,
                                 ),
@@ -113,7 +136,7 @@ impl BlockView {
         match (&mut asset.body, &before.body) {
             (Body::Drawing { strokes }, Body::Drawing { strokes: start }) => {
                 self.sketch
-                    .drag(strokes, start, self.selected, bounds, *origin, e.position);
+                    .drag(strokes, start, self.selected, bounds, *origin, e);
             }
             (Body::Canvas(board), Body::Canvas(start)) => {
                 let Some(index) = board.cards.iter().position(|c| Some(c.id) == self.selected)
@@ -135,6 +158,15 @@ impl BlockView {
     fn pointer_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A gesture is one undo step and one disk write, regardless of pointer frequency.
         if let Some((_, before)) = self.drag.take() {
+            if let Some(Asset {
+                body: Body::Drawing { strokes },
+                ..
+            }) = &self.asset
+                && self.sketch.should_select()
+            {
+                self.selected = strokes.last().map(|s| s.id);
+                self.sketch.after_draw();
+            }
             self.save(before, cx);
         }
     }

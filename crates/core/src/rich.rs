@@ -197,6 +197,49 @@ pub struct Stroke {
     pub color: String,
     pub width: f32,
     pub points: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "StrokeStyle::is_default")]
+    pub style: StrokeStyle,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StrokeStyle {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    pub opacity: f32,
+    pub dashed: bool,
+    pub hatch: bool,
+    pub rotation: f32,
+}
+
+impl Default for StrokeStyle {
+    fn default() -> Self {
+        Self {
+            fill: None,
+            opacity: 1.,
+            dashed: false,
+            hatch: false,
+            rotation: 0.,
+        }
+    }
+}
+
+impl StrokeStyle {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn fill_rgb(&self) -> Option<u32> {
+        self.fill.as_deref().and_then(parse_color)
+    }
+}
+
+fn parse_color(color: &str) -> Option<u32> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
 }
 
 fn unit(n: f32) -> bool {
@@ -205,15 +248,14 @@ fn unit(n: f32) -> bool {
 
 impl Stroke {
     pub fn rgb(&self) -> Option<u32> {
-        let hex = self.color.strip_prefix('#')?;
-        if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        u32::from_str_radix(hex, 16).ok()
+        parse_color(&self.color)
     }
 
     fn valid(&self) -> bool {
         self.rgb().is_some()
+            && (self.style.fill.is_none() || self.style.fill_rgb().is_some())
+            && unit(self.style.opacity)
+            && self.style.rotation.is_finite()
             && (0.5..=64.0).contains(&self.width)
             && !self.points.is_empty()
             && (self.shape == Shape::Pen || self.points.len() == 2)
@@ -306,6 +348,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drawing_style_survives_transfer_and_invalid_values_are_rejected() {
+        let style = StrokeStyle {
+            fill: Some("#FFC0CB".into()),
+            hatch: true,
+            dashed: true,
+            opacity: 0.65,
+            rotation: 0.125,
+        };
+        let asset = Asset::new(Body::Drawing {
+            strokes: vec![Stroke {
+                id: Uuid::new_v4(),
+                color: "#FFAA00".into(),
+                width: 2.,
+                shape: Shape::Ellipse,
+                text: String::new(),
+                points: vec![[0.1, 0.2], [0.8, 0.5]],
+                style,
+            }],
+        });
+        let encoded = asset.encode();
+        assert_eq!(Asset::decode("drawing", &encoded), Some(asset));
+        for bad in [
+            encoded.replace("0.65", "1.01"),
+            encoded.replace("#FFC0CB", "#00"),
+            encoded.replace("rotation", "unknown"),
+        ] {
+            assert!(Asset::decode("drawing", &bad).is_none());
+        }
+    }
+
+    #[test]
     fn shape_geometry_and_legacy_freehand_round_trip() {
         let mut asset = Asset::new(Body::Drawing {
             strokes: vec![Stroke {
@@ -315,9 +388,11 @@ mod tests {
                 width: 1.5,
                 text: String::new(),
                 points: vec![[0.25, 0.25], [0.75, 0.75]],
+                style: StrokeStyle::default(),
             }],
         });
         assert!(!asset.encode().contains("shape"));
+        assert!(!asset.encode().contains("style"));
         assert_eq!(
             Asset::decode("drawing", &asset.encode()),
             Some(asset.clone())
@@ -426,6 +501,7 @@ mod tests {
                 color: "#123456".into(),
                 width: 3.0,
                 points: vec![[1.5, 0.1]],
+                style: StrokeStyle::default(),
             }],
         };
         assert!(Asset::decode("drawing", &a.encode()).is_none());

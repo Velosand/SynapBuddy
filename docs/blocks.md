@@ -70,6 +70,7 @@ Click a header to rename or remove it. Select a cell to edit it, or click a chec
       "id": "4934383e-83c9-4ebe-9ccf-80497dede2fb",
       "shape": "rectangle",
       "color": "#138A7B",
+      "style": { "fill": "#BCE8DC", "opacity": 0.85, "hatch": true, "rotation": 0.12 },
       "width": 3,
       "points": [[0.1,0.1],[0.42,0.36]]
     },
@@ -92,11 +93,15 @@ Click a header to rename or remove it. Select a cell to edit it, or click a chec
 }
 ```
 
-Choose a tool, color and stroke weight, then drag on the dotted area. A click without dragging places a dot or a default-sized shape. For a label, click its location, type your text and confirm with Enter or **Done**. Hover over the tool icons for their names.
+Choose the pencil in the Live view rail to draw directly on the note. Click Properties to hide or reopen the inspector. Use the + swatches to enter a six-digit hexadecimal color. Done or the text tool returns to typing. On a page with existing artwork the first tool is Select. Previous embedded drawings keep their own surface. Choose a tool, color and stroke weight, then drag. A click without dragging places a dot or a default-sized shape. Hold Shift while drawing to constrain proportions or snap a line to 45-degree increments. For a label, click its location, type your text and confirm with Enter or **Done**. Hover over the tool icons for their names.
 
-Use the pointer tool to select or drag an object. Drag one of the two handles to reshape it. Freehand paths can move but have no resize handles. With a selection, changing color or width modifies the selected object. Double-click a label in selection mode to edit it. Use Remove or Delete to delete a selection. Escape cancels a drag or deselects. **Clear** removes the entire drawing. Undo and redo work in the toolbar and with Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z while the drawing has focus.
+Use the pointer to select or drag an object. Drag a corner or edge to resize it, including a freehand path. The detached round handle rotates shapes and paths. Drag either endpoint of a line or arrow to resize and turn it. Labels stay upright and their font scales with box height. Double-click a label in selection mode to edit it. Change stroke color, width, opacity, dash style or closed-shape fill with an object selected. Unselected tools retain their current style for the next object.
 
-The ordered `strokes` array holds vector objects with unique UUIDs, a six-digit RGB color and a width of 0.5 to 64 logical pixels. Coordinates are normalized `[x,y]` pairs from the top left, in the inclusive range 0 to 1. The drawing scales to the available panel width. Text paints over the linework. Each drag saves as one edit on release. Older clients that do not understand shape fields leave those files read-only.
+With drawing focus, use V for selection, P for pen, R for rectangle, O for ellipse, D for diamond, L for line, A for arrow and T for text. Arrow keys move a selection one pixel or ten with Shift. Ctrl/Cmd+D duplicates it. Use [ and ] to move one layer at a time, or hold Shift to move to an extreme. Delete removes a selection. Escape cancels a drag or deselects. Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo. Browser shortcuts may take precedence.
+
+The ordered `strokes` array holds vector objects with unique UUIDs, a six-digit RGB color and a width of 0.5 to 64 logical pixels. Coordinates are normalized `[x,y]` pairs from the top left, in the inclusive range 0 to 1. The horizontal reference is the available drawing width. Page drawings use a fixed vertical reference of 10,000 logical pixels, so `y = 0.056` means 560 pixels from the surface origin. Embedded drawings use their panel height. Text paints over the linework. Each drag saves as one edit on release. Older clients that do not understand shape or style fields leave those files read-only.
+
+The optional `style` object accepts partial overrides. Omit it for legacy defaults. `fill` is a six-digit RGB color such as `#138A7B`, or null for transparent. `hatch` enables diagonal shading for fills. `dashed` enables broken outlines and paths. Both flags default to false. `opacity` ranges from 0 to 1 and defaults to 1. `rotation` is clockwise radians about the unrotated bounds center, default 0. Rotation applies to rectangles, ellipses, diamonds and freehand paths. The original points stay unrotated.
 
 | Optional `shape` | `points` | Behavior |
 |---|---|---|
@@ -130,4 +135,4 @@ Each card has a unique UUID. The `x` and `y` coordinates run from 0 to 1 across 
 
 ## Scope
 
-These are small, interactive local datasets, freehand drawings and bounded boards. The view retains up to 16 undo steps per block instance in memory. Commit text with **Done** before closing. Save a copy before making large external changes. Version 1 has no formulas, alternate database views, shape recognition, infinite scrolling canvas, cloud conflict merging or persistent block history.
+These are local datasets, vector drawings and bounded boards. Commit text with **Done** before closing. Save a copy before making large external changes. Version 1 has no formulas, alternate database views, shape recognition, automatic arrow binding, infinite scrolling canvas, cloud conflict merging or persistent block history.

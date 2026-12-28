@@ -47,6 +47,17 @@
             "default": "pen"
           },
           "text": { "type": "string" },
+          "style": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "fill": { "type": ["string","null"], "pattern": "^#[0-9A-Fa-f]{6}$" },
+              "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 },
+              "hatch": { "type": "boolean", "default": false },
+              "dashed": { "type": "boolean", "default": false },
+              "rotation": { "type": "number", "description": "Clockwise radians about the object center.", "default": 0 }
+            }
+          },
           "id": {
             "type": "string",
             "format": "uuid"

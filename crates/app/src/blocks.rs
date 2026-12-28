@@ -16,6 +16,8 @@ use std::{cell::Cell as Slot, collections::VecDeque, rc::Rc};
 use synapbuddy_core::rich::{Asset, Board, Body, Card, Column, ColumnKind, Table};
 use uuid::Uuid;
 
+pub const PAGE_HEIGHT: f32 = 10_000.;
+
 pub struct BlockChanged(pub String);
 impl EventEmitter<BlockChanged> for BlockView {}
 
@@ -64,6 +66,10 @@ enum Target {
     Cell(usize, usize),
     Card(Uuid),
     Label(Uuid),
+    Color {
+        fill: bool,
+        initial: u32,
+    },
     NewLabel {
         points: [[f32; 2]; 2],
         ink: u32,
@@ -181,6 +187,7 @@ impl BlockView {
                 };
                 label.text.clone()
             }
+            (Body::Drawing { .. }, Target::Color { initial, .. }) => format!("#{initial:06X}"),
             (Body::Drawing { .. }, Target::NewLabel { .. }) => tr(cx, "sketch-label"),
             _ => return,
         };
@@ -204,7 +211,7 @@ impl BlockView {
         self.asset.as_ref().map(Asset::encode)
     }
 
-    pub fn finish_edit(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn finish_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((_, before)) = self.drag.take() {
             self.save(before, cx);
         }
@@ -216,7 +223,8 @@ impl BlockView {
         };
         let text = draft.editor.read(cx).text().to_owned();
         let before = asset.clone();
-        match (&mut asset.body, draft.target) {
+        let target = draft.target;
+        match (&mut asset.body, target) {
             (Body::Table(table), Target::NewColumn(kind)) => table.add_column(kind, text),
             (Body::Table(table), Target::Cell(row, col)) => {
                 if !table.set_cell(row, col, &text) {
@@ -235,6 +243,27 @@ impl BlockView {
                     label.text = text;
                 }
             }
+            (Body::Drawing { strokes }, Target::Color { fill, .. }) => {
+                let Some(color) = sketch::parse_hex(&text) else {
+                    draft.invalid = true;
+                    self.draft = Some(draft);
+                    cx.notify();
+                    return false;
+                };
+                let hex = format!("#{color:06X}");
+                if fill {
+                    self.sketch.style.fill = Some(hex.clone());
+                } else {
+                    self.sketch.ink = Some(color);
+                }
+                if let Some(item) = strokes.iter_mut().find(|s| Some(s.id) == self.selected) {
+                    if fill {
+                        item.style.fill = Some(hex);
+                    } else {
+                        item.color = hex;
+                    }
+                }
+            }
             (Body::Drawing { strokes }, Target::NewLabel { points, ink, width }) => {
                 if !text.trim().is_empty() {
                     let id = Uuid::new_v4();
@@ -245,11 +274,18 @@ impl BlockView {
                         text,
                         width,
                         color: format!("#{ink:06X}"),
+                        style: self.sketch.style.clone(),
                     });
                     self.selected = Some(id);
                 }
             }
             _ => return false,
+        }
+        if matches!(
+            target,
+            Target::NewLabel { .. } | Target::Label(_) | Target::Color { .. }
+        ) {
+            self.sketch.focus.focus(window, cx);
         }
         self.save(before, cx);
         self.draft.is_none()
@@ -313,6 +349,9 @@ impl BlockView {
                 }
                 cx.stop_propagation();
             }))
+            .when(matches!(draft.target, Target::Color { .. }), |s| {
+                s.child(tr(cx, "sketch-hex"))
+            })
             .child(
                 div()
                     .h(px(t.line_height * 2. + 16.))
@@ -324,11 +363,14 @@ impl BlockView {
                     .child(draft.editor.clone()),
             )
             .when(draft.invalid, |s| {
-                s.child(
-                    div()
-                        .text_color(rgb(t.danger))
-                        .child(tr(cx, "block-invalid-number")),
-                )
+                s.child(div().text_color(rgb(t.danger)).child(tr(
+                    cx,
+                    if matches!(draft.target, Target::Color { .. }) {
+                        "sketch-invalid-hex"
+                    } else {
+                        "block-invalid-number"
+                    },
+                )))
             })
             .child(actions)
     }
@@ -337,6 +379,9 @@ impl BlockView {
 impl Render for BlockView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        if self.sketch.page.is_some() {
+            return self.page_layer(&t, cx);
+        }
         let root = div()
             .w_full()
             .min_w_0()
