@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SynapBuddy</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f6f5fa; }
+    #startup { position: absolute; inset: 0; display: grid; place-items: center;
+      padding: 2rem; font: 16px system-ui; color: #5135ae; }
+  </style>
+</head>
+<body>
+  <div id="startup" role="status">Opening SynapBuddy…</div>
+  <script type="module">
+    const status = document.getElementById("startup");
+    try {
+      const { default: init } = await import("./synapbuddy.js");
+      await init();
+      status.remove();
+    } catch (error) {
+      status.textContent = "Could not start SynapBuddy. Check your browser’s graphics support and reload.";
+      console.error(error);
+    }
+  </script>
+</body>
+</html>
