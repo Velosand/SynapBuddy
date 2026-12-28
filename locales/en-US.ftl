@@ -3,7 +3,6 @@ notes = Notes
 untitled = Untitled
 settings = Settings
 open-list = Toggle sidebar
-read = Read
 live = Live
 source = Source
 edit = Edit
@@ -83,3 +82,28 @@ word-count =
         [one] { $count } word
        *[other] { $count } words
     }
+note-actions = Note actions
+note-rename = Rename
+note-duplicate = Duplicate
+note-copy = Copy Markdown
+note-copy-suffix = copy
+note-trash = Move to trash
+note-trash-list = Trash
+note-restore = Restore
+note-trash-empty = No notes in the trash.
+note-invalid-title = Enter a title on one line.
+note-title-hint = Notes without a heading keep their original text below the new title.
+note-unavailable = File unavailable
+
+sketch-select = Select and move
+sketch-pen = Freehand
+sketch-rectangle = Rectangle
+sketch-ellipse = Ellipse
+sketch-diamond = Diamond
+sketch-line = Line
+sketch-arrow = Arrow
+sketch-label = Text
+sketch-thin = Thin
+sketch-medium = Medium
+sketch-thick = Thick
+remove-embed = Remove from note

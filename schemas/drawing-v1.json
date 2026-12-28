@@ -31,7 +31,22 @@
           "width",
           "points"
         ],
+        "allOf": [
+          {
+            "if": { "required": ["shape"], "properties": { "shape": { "not": { "const": "pen" } } } },
+            "then": { "properties": { "points": { "minItems": 2, "maxItems": 2 } } }
+          },
+          {
+            "if": { "required": ["shape"], "properties": { "shape": { "const": "text" } } },
+            "else": { "properties": { "text": { "const": "" } } }
+          }
+        ],
         "properties": {
+          "shape": {
+            "enum": ["pen", "rectangle", "ellipse", "diamond", "line", "arrow", "text"],
+            "default": "pen"
+          },
+          "text": { "type": "string" },
           "id": {
             "type": "string",
             "format": "uuid"

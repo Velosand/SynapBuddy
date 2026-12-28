@@ -5,15 +5,13 @@ use gpui::{
     PathBuilder, Pixels, Point, Window, canvas, div, fill, point, prelude::*, px, relative, rgb,
     size,
 };
-use synapbuddy_core::rich::{Board, Body, Card, Stroke};
+use synapbuddy_core::rich::{Board, Body, Card};
 use uuid::Uuid;
 
 const CARD_W: f32 = 0.30;
 const CARD_H: f32 = 0.25;
 const HEIGHT: f32 = 288.;
-const INKS: [u32; 5] = [0x7756e8, 0x188ed8, 0x169d81, 0xda5b79, 0xe59a33];
-
-fn normalized(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> [f32; 2] {
+pub(super) fn normalized(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> [f32; 2] {
     let delta = pos - bounds.origin;
     [
         (delta.x / bounds.size.width.max(px(1.))).clamp(0., 1.),
@@ -21,7 +19,7 @@ fn normalized(bounds: Bounds<Pixels>, pos: Point<Pixels>) -> [f32; 2] {
     ]
 }
 
-fn project(bounds: Bounds<Pixels>, x: f32, y: f32) -> Point<Pixels> {
+pub(super) fn project(bounds: Bounds<Pixels>, x: f32, y: f32) -> Point<Pixels> {
     bounds.origin + point(bounds.size.width * x, bounds.size.height * y)
 }
 
@@ -32,32 +30,6 @@ fn point_coordinates_are_independent_of_scroll_offset_and_panel_size() {
     assert_eq!(normalized(area, point(px(24.), px(400.))), [0., 1.]);
     let resized = Bounds::new(point(px(10.), px(20.)), size(px(200.), px(280.)));
     assert_eq!(project(resized, 0.25, 0.5), point(px(60.), px(160.)));
-}
-
-fn paint_strokes(strokes: &[Stroke], bounds: Bounds<Pixels>, window: &mut Window) {
-    for stroke in strokes {
-        let Some(([x, y], rest)) = stroke.points.split_first() else {
-            continue;
-        };
-        let color = rgb(stroke.rgb().expect("validated color"));
-        let start = project(bounds, *x, *y);
-        let width = px(stroke.width);
-        if rest.is_empty() {
-            let d = width * 0.5;
-            window.paint_quad(
-                fill(Bounds::new(start - point(d, d), size(width, width)), color).corner_radii(d),
-            );
-        } else {
-            let mut path = PathBuilder::stroke(width);
-            path.move_to(start);
-            for &[x, y] in rest {
-                path.line_to(project(bounds, x, y));
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        }
-    }
 }
 
 fn paint_links(board: &Board, bounds: Bounds<Pixels>, color: u32, window: &mut Window) {
@@ -82,7 +54,7 @@ fn paint_links(board: &Board, bounds: Bounds<Pixels>, color: u32, window: &mut W
 }
 
 impl BlockView {
-    fn panel(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+    pub(super) fn panel(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let parent = cx.entity();
         let dims = self.surface.clone();
         let (grid, accent) = (t.border, t.accent);
@@ -111,7 +83,13 @@ impl BlockView {
                         }
                         if let Some(asset) = parent.read(cx).asset.as_ref() {
                             match &asset.body {
-                                Body::Drawing { strokes } => paint_strokes(strokes, area, window),
+                                Body::Drawing { strokes } => super::sketch::paint(
+                                    strokes,
+                                    parent.read(cx).selected,
+                                    area,
+                                    accent,
+                                    window,
+                                ),
                                 Body::Canvas(board) => paint_links(board, area, accent, window),
                                 _ => {}
                             }
@@ -133,14 +111,9 @@ impl BlockView {
         let Some(asset) = &mut self.asset else { return };
         let bounds = self.surface.get();
         match (&mut asset.body, &before.body) {
-            (Body::Drawing { strokes }, _) => {
-                let Some(stroke) = strokes.last_mut() else {
-                    return;
-                };
-                let next = normalized(bounds, e.position);
-                if stroke.points.last() != Some(&next) {
-                    stroke.points.push(next);
-                }
+            (Body::Drawing { strokes }, Body::Drawing { strokes: start }) => {
+                self.sketch
+                    .drag(strokes, start, self.selected, bounds, *origin, e.position);
             }
             (Body::Canvas(board), Body::Canvas(start)) => {
                 let Some(index) = board.cards.iter().position(|c| Some(c.id) == self.selected)
@@ -164,65 +137,6 @@ impl BlockView {
         if let Some((_, before)) = self.drag.take() {
             self.save(before, cx);
         }
-    }
-
-    pub(super) fn drawing(
-        &self,
-        strokes: &[Stroke],
-        t: &Theme,
-        cx: &mut Context<Self>,
-    ) -> (Div, Div) {
-        let mut tools = row().min_h(px(t.ui_size + 18.));
-        for (i, color) in [t.accent, t.ink].into_iter().chain(INKS).enumerate() {
-            tools = tools.child(
-                row()
-                    .id(("ink", i))
-                    .size(px(24.))
-                    .justify_center()
-                    .rounded_full()
-                    .aria_label(format!("#{color:06X}"))
-                    .cursor_pointer()
-                    .when(self.ink == color, |s| s.border_1().border_color(rgb(t.ink)))
-                    .child(div().size(px(16.)).rounded_full().bg(rgb(color)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ink = color;
-                        cx.notify();
-                    })),
-            );
-        }
-        if !strokes.is_empty() {
-            tools = tools.child(
-                button("clear", tr(cx, "block-clear"), t).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.change(cx, |body| {
-                            if let Body::Drawing { strokes } = body {
-                                strokes.clear();
-                            }
-                        })
-                    },
-                )),
-            );
-        }
-        let panel = self
-            .panel(t, cx)
-            .cursor(CursorStyle::Crosshair)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _, cx| {
-                    let Some(asset) = &mut this.asset else { return };
-                    this.drag = Some((e.position, asset.clone()));
-                    if let Body::Drawing { strokes } = &mut asset.body {
-                        strokes.push(Stroke {
-                            id: Uuid::new_v4(),
-                            color: format!("#{:06X}", this.ink),
-                            width: 3.,
-                            points: vec![normalized(this.surface.get(), e.position)],
-                        });
-                        cx.notify();
-                    }
-                }),
-            );
-        (tools, panel)
     }
 
     fn select_card(

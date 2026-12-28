@@ -1,5 +1,6 @@
 //! Interactive views for externally stored SBM objects. Every change emits a complete
 //! versioned sidecar, leaving its containing Markdown document untouched.
+mod sketch;
 mod surface;
 mod table;
 
@@ -62,6 +63,12 @@ enum Target {
     Header(usize),
     Cell(usize, usize),
     Card(Uuid),
+    Label(Uuid),
+    NewLabel {
+        points: [[f32; 2]; 2],
+        ink: u32,
+        width: f32,
+    },
 }
 
 struct Draft {
@@ -73,10 +80,11 @@ struct Draft {
 pub struct BlockView {
     asset: Option<Asset>,
     undo: VecDeque<Asset>,
+    redo: Vec<Asset>,
     draft: Option<Draft>,
     surface: Rc<Slot<Bounds<Pixels>>>,
     drag: Option<(Point<Pixels>, Asset)>,
-    ink: u32,
+    sketch: sketch::Sketch,
     selected: Option<Uuid>,
     linking: bool,
 }
@@ -86,10 +94,11 @@ impl BlockView {
         Self {
             asset: Asset::decode(kind, data),
             undo: VecDeque::new(),
+            redo: Vec::new(),
             draft: None,
             surface: Rc::default(),
             drag: None,
-            ink: theme(cx).accent,
+            sketch: sketch::Sketch::new(cx),
             selected: None,
             linking: false,
         }
@@ -100,6 +109,7 @@ impl BlockView {
             return;
         };
         if asset != &before {
+            self.redo.clear();
             if self.undo.len() == 16 {
                 self.undo.pop_front();
             }
@@ -121,9 +131,24 @@ impl BlockView {
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
-        if let Some(asset) = self.undo.pop_back() {
+        self.history(false, cx);
+    }
+
+    fn history(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let next = if redo {
+            self.redo.pop()
+        } else {
+            self.undo.pop_back()
+        };
+        if let Some(asset) = next {
             cx.emit(BlockChanged(asset.encode()));
-            self.asset = Some(asset);
+            if let Some(current) = self.asset.replace(asset) {
+                if redo {
+                    self.undo.push_back(current);
+                } else {
+                    self.redo.push(current);
+                }
+            }
             self.selected = None;
             self.linking = false;
             self.drag = None;
@@ -150,9 +175,19 @@ impl BlockView {
                 };
                 card.text.clone()
             }
+            (Body::Drawing { strokes }, Target::Label(id)) => {
+                let Some(label) = strokes.iter().find(|s| s.id == id) else {
+                    return;
+                };
+                label.text.clone()
+            }
+            (Body::Drawing { .. }, Target::NewLabel { .. }) => tr(cx, "sketch-label"),
             _ => return,
         };
         let editor = cx.new(|cx| Editor::new(&text, window, cx));
+        // Opening a form can originate on mouse-down. Prevent the drawing panel
+        // or the outer live editor from claiming focus after this callback.
+        window.prevent_default();
         editor.update(cx, |editor, cx| {
             editor.select_range(0..text.len(), window, cx)
         });
@@ -193,6 +228,25 @@ impl BlockView {
             (Body::Canvas(board), Target::Card(id)) => {
                 if let Some(card) = board.cards.iter_mut().find(|card| card.id == id) {
                     card.text = text;
+                }
+            }
+            (Body::Drawing { strokes }, Target::Label(id)) => {
+                if let Some(label) = strokes.iter_mut().find(|s| s.id == id) {
+                    label.text = text;
+                }
+            }
+            (Body::Drawing { strokes }, Target::NewLabel { points, ink, width }) => {
+                if !text.trim().is_empty() {
+                    let id = Uuid::new_v4();
+                    strokes.push(synapbuddy_core::rich::Stroke {
+                        id,
+                        shape: synapbuddy_core::rich::Shape::Text,
+                        points: points.to_vec(),
+                        text,
+                        width,
+                        color: format!("#{ink:06X}"),
+                    });
+                    self.selected = Some(id);
                 }
             }
             _ => return false,
@@ -305,10 +359,17 @@ impl Render for BlockView {
             Body::Drawing { strokes } => self.drawing(strokes, &t, cx),
             Body::Canvas(board) => self.board(board, &t, cx),
         };
-        if !self.undo.is_empty() {
+        let sketch = matches!(asset.body, Body::Drawing { .. });
+        if !sketch && !self.undo.is_empty() {
             tools = tools.child(
                 button("undo", tr(cx, "block-undo"), &t)
                     .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            );
+        }
+        if !sketch && !self.redo.is_empty() {
+            tools = tools.child(
+                button("redo", tr(cx, "redo"), &t)
+                    .on_click(cx.listener(|this, _, _, cx| this.history(true, cx))),
             );
         }
         if let Some(draft) = &self.draft {

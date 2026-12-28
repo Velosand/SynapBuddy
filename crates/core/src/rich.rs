@@ -166,10 +166,34 @@ impl Table {
     }
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    #[default]
+    Pen,
+    Rectangle,
+    Ellipse,
+    Diamond,
+    Line,
+    Arrow,
+    Text,
+}
+
+impl Shape {
+    fn is_pen(&self) -> bool {
+        *self == Self::Pen
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stroke {
     pub id: Uuid,
+    /// Omitted for freehand strokes to keep existing files compatible.
+    #[serde(default, skip_serializing_if = "Shape::is_pen")]
+    pub shape: Shape,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
     pub color: String,
     pub width: f32,
     pub points: Vec<[f32; 2]>,
@@ -192,7 +216,32 @@ impl Stroke {
         self.rgb().is_some()
             && (0.5..=64.0).contains(&self.width)
             && !self.points.is_empty()
+            && (self.shape == Shape::Pen || self.points.len() == 2)
+            && (self.shape == Shape::Text || self.text.is_empty())
             && self.points.iter().all(|[x, y]| unit(*x) && unit(*y))
+    }
+
+    pub fn extents(&self) -> ([f32; 2], [f32; 2]) {
+        let mut lo = [1.0_f32; 2];
+        let mut hi = [0.0_f32; 2];
+        for p in &self.points {
+            for i in 0..2 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Clamp a single translation so movement along the edges preserves geometry.
+    pub fn translate(&mut self, delta: [f32; 2]) {
+        let (lo, hi) = self.extents();
+        let dx = delta[0].clamp(-lo[0], 1. - hi[0]);
+        let dy = delta[1].clamp(-lo[1], 1. - hi[1]);
+        for [x, y] in &mut self.points {
+            *x = (*x + dx).clamp(0., 1.);
+            *y = (*y + dy).clamp(0., 1.);
+        }
     }
 }
 
@@ -255,6 +304,56 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shape_geometry_and_legacy_freehand_round_trip() {
+        let mut asset = Asset::new(Body::Drawing {
+            strokes: vec![Stroke {
+                id: Uuid::new_v4(),
+                shape: Shape::Pen,
+                color: "#FF9933".into(),
+                width: 1.5,
+                text: String::new(),
+                points: vec![[0.25, 0.25], [0.75, 0.75]],
+            }],
+        });
+        assert!(!asset.encode().contains("shape"));
+        assert_eq!(
+            Asset::decode("drawing", &asset.encode()),
+            Some(asset.clone())
+        );
+        for shape in [
+            Shape::Rectangle,
+            Shape::Diamond,
+            Shape::Ellipse,
+            Shape::Line,
+            Shape::Arrow,
+            Shape::Text,
+        ] {
+            let Body::Drawing { strokes } = &mut asset.body else {
+                unreachable!()
+            };
+            strokes[0].shape = shape;
+            if shape == Shape::Text {
+                strokes[0].text = "Łódź".into();
+            }
+            assert_eq!(
+                Asset::decode("drawing", &asset.encode()),
+                Some(asset.clone())
+            );
+        }
+        let bad = asset
+            .encode()
+            .replace("\"shape\": \"text\"", "\"shape\": \"polygon\"");
+        assert!(Asset::decode("drawing", &bad).is_none());
+        let Body::Drawing { strokes } = &mut asset.body else {
+            unreachable!()
+        };
+        strokes[0].translate([-1., 1.]);
+        assert_eq!(strokes[0].points, vec![[0., 0.5], [0.5, 1.]]);
+        strokes[0].points.pop();
+        assert!(Asset::decode("drawing", &asset.encode()).is_none());
+    }
 
     #[test]
     fn examples_in_the_public_spec_round_trip() {
@@ -322,6 +421,8 @@ mod tests {
         a.body = Body::Drawing {
             strokes: vec![Stroke {
                 id: Uuid::new_v4(),
+                shape: Shape::Pen,
+                text: String::new(),
                 color: "#123456".into(),
                 width: 3.0,
                 points: vec![[1.5, 0.1]],

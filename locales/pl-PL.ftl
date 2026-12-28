@@ -3,7 +3,6 @@ notes = Notatki
 untitled = Bez tytułu
 settings = Ustawienia
 open-list = Pokaż lub ukryj pasek boczny
-read = Czytaj
 live = Edycja
 source = Źródło
 edit = Edytuj
@@ -84,3 +83,28 @@ word-count =
         [few] { $count } słowa
        *[many] { $count } słów
     }
+note-actions = Opcje notatki
+note-rename = Zmień nazwę
+note-duplicate = Duplikuj
+note-copy = Kopiuj Markdown
+note-copy-suffix = kopia
+note-trash = Przenieś do kosza
+note-trash-list = Kosz
+note-restore = Przywróć
+note-trash-empty = Kosz jest pusty.
+note-invalid-title = Podaj tytuł w jednym wierszu.
+note-title-hint = W notatkach bez nagłówka oryginalny tekst pozostanie pod nowym tytułem.
+note-unavailable = Plik niedostępny
+
+sketch-select = Zaznacz i przenieś
+sketch-pen = Rysuj odręcznie
+sketch-rectangle = Prostokąt
+sketch-ellipse = Elipsa
+sketch-diamond = Romb
+sketch-line = Linia
+sketch-arrow = Strzałka
+sketch-label = Tekst
+sketch-thin = Cienka
+sketch-medium = Średnia
+sketch-thick = Gruba
+remove-embed = Usuń z notatki

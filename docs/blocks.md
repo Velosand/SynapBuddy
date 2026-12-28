@@ -65,12 +65,45 @@ Click a header to rename or remove it. Select a cell to edit it, or click a chec
       "color": "#7756E8",
       "width": 3,
       "points": [[0.10,0.65],[0.35,0.35],[0.52,0.72],[0.86,0.22]]
+    },
+    {
+      "id": "4934383e-83c9-4ebe-9ccf-80497dede2fb",
+      "shape": "rectangle",
+      "color": "#138A7B",
+      "width": 3,
+      "points": [[0.1,0.1],[0.42,0.36]]
+    },
+    {
+      "id": "35b39465-f144-49de-af9a-c330524af665",
+      "shape": "text",
+      "text": "Release",
+      "color": "#138A7B",
+      "width": 3,
+      "points": [[0.16,0.18],[0.4,0.35]]
+    },
+    {
+      "id": "5133c994-7ad7-4759-a903-56ce814a0a9e",
+      "shape": "arrow",
+      "color": "#138A7B",
+      "width": 1.5,
+      "points": [[0.44,0.23],[0.7,0.23]]
     }
   ]
 }
 ```
 
-Choose a swatch, then drag to draw. A click places a dot. Each stroke has a unique UUID, a six-digit RGB color and a width of 0.5 to 64 logical pixels. Each point is an `[x,y]` pair in the inclusive range 0 to 1 from the top left. The drawing scales to the available panel width. Strokes paint in array order. A drag saves as one edit on release. **Clear** removes every stroke.
+Choose a tool, color and stroke weight, then drag on the dotted area. A click without dragging places a dot or a default-sized shape. For a label, click its location, type your text and confirm with Enter or **Done**. Hover over the tool icons for their names.
+
+Use the pointer tool to select or drag an object. Drag one of the two handles to reshape it. Freehand paths can move but have no resize handles. With a selection, changing color or width modifies the selected object. Double-click a label in selection mode to edit it. Use Remove or Delete to delete a selection. Escape cancels a drag or deselects. **Clear** removes the entire drawing. Undo and redo work in the toolbar and with Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z while the drawing has focus.
+
+The ordered `strokes` array holds vector objects with unique UUIDs, a six-digit RGB color and a width of 0.5 to 64 logical pixels. Coordinates are normalized `[x,y]` pairs from the top left, in the inclusive range 0 to 1. The drawing scales to the available panel width. Text paints over the linework. Each drag saves as one edit on release. Older clients that do not understand shape fields leave those files read-only.
+
+| Optional `shape` | `points` | Behavior |
+|---|---|---|
+| omitted or `pen` | One or more | Freehand path. Existing pen-only files keep their original representation. |
+| `line` or `arrow` | Exactly two | Start and end. The arrowhead sits at the second point. |
+| `rectangle`, `ellipse`, `diamond` | Exactly two | Opposite corners of the bounding box. |
+| `text` | Exactly two | Opposite corners of the label box. Store the label in the `text` field. |
 
 ## Canvases
 

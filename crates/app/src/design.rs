@@ -148,3 +148,20 @@ pub fn icon(key: &str, color: u32) -> gpui::Svg {
         .size(px(17.))
         .flex_shrink_0()
 }
+
+pub struct Tooltip(pub String);
+impl gpui::Render for Tooltip {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let t = theme(cx);
+        div()
+            .rounded(px(t.radius))
+            .px_2()
+            .py_1()
+            .shadow_sm()
+            .bg(rgb(t.ink))
+            .text_color(rgb(t.bg))
+            .font_family(t.ui_font)
+            .text_size(px(t.ui_size - 1.))
+            .child(self.0.clone())
+    }
+}
