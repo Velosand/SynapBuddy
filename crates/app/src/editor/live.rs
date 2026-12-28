@@ -16,6 +16,9 @@ use synapbuddy_core::markdown::{
 pub(super) struct Page {
     lines: Vec<Line>,
     layouts: Vec<Option<TextLayout>>,
+    layer: Option<Entity<BlockView>>,
+    drawing: bool,
+    depth: f32,
     views: HashMap<String, Entity<BlockView>>,
 }
 
@@ -284,6 +287,18 @@ impl Editor {
         } else {
             self.page.lines.clear();
         }
+    }
+    pub fn page_layer(
+        &mut self,
+        layer: Option<Entity<BlockView>>,
+        drawing: bool,
+        depth: f32,
+        cx: &mut Context<Self>,
+    ) {
+        self.page.layer = layer;
+        self.page.drawing = drawing;
+        self.page.depth = depth;
+        cx.notify();
     }
     pub fn references(&self) -> Vec<Embed> {
         self.page
@@ -566,7 +581,9 @@ impl Editor {
                 continue;
             }
 
-            let heading = line.heading;
+            let title =
+                i == 0 && !line.code && line.bullet.is_none() && !line.quote && !line.divider;
+            let heading = if title { 1 } else { line.heading };
             let scale = match heading {
                 1 => 1.95,
                 2 => 1.36,
@@ -594,7 +611,7 @@ impl Editor {
             let end = line.display(selected.end);
             let runs = overlay(highlights(&line.spans, &t), start..end, t.selection);
             let visible = if self.text.is_empty() {
-                tr(cx, "editor-placeholder")
+                tr(cx, "untitled")
             } else {
                 format!("{} ", line.text)
             };
@@ -630,7 +647,7 @@ impl Editor {
                                     ),
                                     rgb(accent),
                                 ));
-                                if reveal {
+                                if reveal && scroll.bounds().size.height > h {
                                     let area = scroll.bounds();
                                     let delta =
                                         p.y.clamp(area.top(), (area.bottom() - h).max(area.top()))
@@ -662,6 +679,12 @@ impl Editor {
                 .when(line.code, |s| s.bg(rgb(t.surface)).px_3())
                 .when(line.divider, |s| s.border_b_1().border_color(rgb(t.border)))
                 .when(heading != 0, |s| s.mb(px(t.gap * 0.65)))
+                .when(title, |s| {
+                    s.pb(px(t.gap * 1.6))
+                        .mb(px(t.gap * 2.))
+                        .border_b_1()
+                        .border_color(rgb(t.border))
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -759,6 +782,64 @@ impl Editor {
                     this.select(end, false, window, cx);
                 }),
             );
+        let depth = if self.page.drawing {
+            crate::blocks::PAGE_HEIGHT
+        } else {
+            self.page.depth
+        };
+        let dots = t.border;
+        let inset = if window.viewport_size().width < px(660.) {
+            14.
+        } else {
+            t.gap * 4.
+        };
+        let paper = column()
+            .relative()
+            .flex_shrink_0()
+            .min_h_full()
+            .w_full()
+            .when(self.page.drawing, |s| {
+                s.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let y = (-bounds.top().as_f32() / 24.).floor().max(0.) as usize;
+                            let rows =
+                                (window.viewport_size().height.as_f32() / 24.).ceil() as usize + 2;
+                            for j in y..y + rows {
+                                for i in 0..(bounds.size.width.as_f32() / 24.) as usize {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            bounds.origin
+                                                + point(
+                                                    px(i as f32 * 24. + 12.),
+                                                    px(j as f32 * 24. + 12.),
+                                                ),
+                                            size(px(1.5), px(1.5)),
+                                        ),
+                                        rgb(dots),
+                                    ));
+                                }
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
+            .child(
+                column()
+                    .items_center()
+                    .min_h(px(depth))
+                    .flex_grow(1.)
+                    .pt(px(t.gap * 3.))
+                    .px(px(inset))
+                    .child(body.max_w(px(t.editor_width)))
+                    .child(tail.w_full()),
+            )
+            .when_some(self.page.layer.as_ref(), |s, view| {
+                s.child(div().absolute().inset_0().child(view.clone()))
+            });
         column()
             .id(("live", cx.entity_id()))
             .role(gpui::Role::MultilineTextInput)
@@ -786,8 +867,7 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.dragging = false),
             )
-            .child(body)
-            .child(tail)
+            .child(paper)
             .child(
                 canvas(
                     |_, _, _| (),

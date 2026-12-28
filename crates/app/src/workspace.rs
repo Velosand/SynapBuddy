@@ -1,5 +1,6 @@
 //! Single-window application shell. Live and Source share one Markdown buffer.
 mod document;
+mod ink;
 mod notes;
 mod preferences;
 mod shell;
@@ -76,6 +77,7 @@ enum Panel {
 }
 
 struct Session {
+    ink: ink::PageInk,
     actions: notes::NoteActions,
     storage: Storage,
     book: Notebook,
@@ -154,6 +156,7 @@ impl Session {
             });
         }
         let mut this = Self {
+            ink: Default::default(),
             actions: notes::NoteActions::default(),
             storage,
             book,
@@ -219,7 +222,14 @@ impl Session {
         if self.save_error.is_some() || !self.failed_assets.is_empty() {
             return false;
         }
-        for (path, view) in self.embeds.clone() {
+        let mut views = self.embeds.clone();
+        if let Some(view) = &self.ink.view {
+            views.insert(
+                crate::storage::page_path(self.book.current().id()),
+                view.clone(),
+            );
+        }
+        for (path, view) in views {
             let before = view.read(cx).data();
             if !view.update(cx, |v, cx| v.finish_edit(window, cx)) {
                 return false;
@@ -243,6 +253,7 @@ impl Session {
         self.compact_list = false;
         self.view = View::Live;
         self.embeds.clear();
+        self.load_ink(window, cx);
         self.display(window, cx);
     }
 
@@ -286,7 +297,7 @@ impl Session {
             .retain(|path, _| references.iter().any(|r| &r.source == path));
         for reference in references {
             let path = reference.source.clone();
-            if self.embeds.contains_key(&path) {
+            if crate::storage::is_page_path(&path) || self.embeds.contains_key(&path) {
                 continue;
             }
             let Ok(data) = self.storage.read_asset(&path) else {
@@ -310,6 +321,7 @@ impl Session {
         if !self.finish(window, cx) {
             return;
         }
+        self.set_drawing(false, window, cx);
         self.view = view;
         self.display(window, cx);
     }
@@ -336,6 +348,15 @@ impl Session {
             }
             #[cfg(not(target_family = "wasm"))]
             "f11" => window.toggle_fullscreen(),
+            "d" if mods.secondary(cx)
+                && mods.shift
+                && self.panel == Panel::Document
+                && self.view == View::Live =>
+            {
+                if self.finish(window, cx) {
+                    self.set_drawing(!self.ink.active, window, cx);
+                }
+            }
             "n" if mods.secondary(cx) => self.switch(None, window, cx),
             "," if mods.secondary(cx) => self.open_panel(Panel::Settings, window, cx),
             "f" if mods.secondary(cx) => {

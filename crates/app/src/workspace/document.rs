@@ -15,13 +15,19 @@ impl Session {
         cx.notify();
     }
 
-    fn insert_block(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn insert_block(
+        &mut self,
+        kind: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.finish(window, cx) {
             return;
         }
+        self.set_drawing(false, window, cx);
         let folder = match kind {
             "table" => "data",
-            "drawing" => "drawings",
+
             "canvas" => "canvases",
             _ => return,
         };
@@ -83,19 +89,6 @@ impl Session {
                     })),
             );
         }
-        tools = tools.child(div().flex_1());
-        for kind in ["table", "drawing", "canvas"] {
-            tools = tools.child(
-                control(kind, tr(cx, kind), t)
-                    .px(px(t.gap))
-                    .text_color(rgb(t.muted))
-                    .child(icon(kind, t.muted))
-                    .child(tr(cx, kind))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.insert_block(kind, window, cx)),
-                    ),
-            );
-        }
         tools
     }
 
@@ -121,7 +114,7 @@ impl Session {
                     ),
             );
         }
-        let content = div().size_full().child(self.editor.clone());
+        let content = self.paper(narrow, t, cx);
         let header = row()
             .flex_shrink_0()
             .px_3()
@@ -142,7 +135,11 @@ impl Session {
         column()
             .size_full()
             .child(header)
-            .child(self.tools(t, cx))
+            .child(if self.ink.active {
+                self.ink_header(narrow, t, cx)
+            } else {
+                self.tools(t, cx)
+            })
             .when_some(self.link.as_ref(), |s, field| {
                 s.child(
                     row()
@@ -174,16 +171,7 @@ impl Session {
                         ),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .justify_center()
-                    .px(px(if narrow { 16. } else { t.gap * 4. }))
-                    .pt(px(t.gap * 3.))
-                    .child(div().size_full().max_w(px(t.editor_width)).child(content)),
-            )
+            .child(div().flex_1().min_h_0().child(content))
             .child(self.status(t, cx))
     }
 }

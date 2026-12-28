@@ -117,6 +117,7 @@ pub fn primary(
 /// GPUI SVG elements require an explicit foreground color. Each path is drawn in a 24-unit view box.
 pub fn icon(key: &str, color: u32) -> gpui::Svg {
     let path = match key {
+        "write" => "M5 8V4H19V8M12 4V20M8 20H16",
         "panel" => "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4ZM9 4V20",
         "note" => "M6 3H14L19 8V21H5V3H6ZM14 3V8H19M9 12H15M9 16H13",
         "search" => "M17 10.5A6.5 6.5 0 1 1 4 10.5A6.5 6.5 0 1 1 17 10.5M15 15L21 21",

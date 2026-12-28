@@ -61,6 +61,7 @@ impl Session {
         if !self.finish(window, cx) {
             return;
         }
+        self.set_drawing(false, window, cx);
         self.message = None;
         self.link = None;
         self.compact_list = false;
